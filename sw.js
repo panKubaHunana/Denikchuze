@@ -1,5 +1,5 @@
 // Service worker: drží offline kopii aplikace. Při každé změně aplikace zvyš číslo verze.
-const CACHE = 'denik-chuze-v3';
+const CACHE = 'denik-chuze-v4';
 const FILES = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(
   caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));

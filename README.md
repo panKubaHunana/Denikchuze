@@ -1,4 +1,4 @@
-# Deník chůze
+# Šlapeto
 
 PWA aplikace pro denní zápis kroků, kilometrů pěšky a na kole. Zobrazuje kroužky, denní, týdenní, měsíční a roční přehled a statistiky po letech.
 

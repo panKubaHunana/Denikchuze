@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.2';
+const VERSION = '1.3';
 
 /* ---------- Pomocné funkce: data a čísla ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -46,7 +46,7 @@ function parseNum(t, isInt) {
    Den i měsíční souhrn: { s: kroky, w: km pěšky, b: km kolo, e: 's' | 'w' }
    e = která hodnota je jen přepočtená (ne zapsaná).
    z = které hodnoty přišly ze zkratky, např. 'sw'. Jen ty smí další načtení aktualizovat. */
-const STORE = 'denik-chuze';
+const STORE = 'denik-chuze'; // původní jméno aplikace; neměnit, jsou pod ním uložená data i zálohy
 const LIMIT = { s: 200000, w: 300, b: 1000 };
 const DEFAULTS = { step: 77.5, goals: { s: 10000, w: 7, b: 10 } }; // cíl 0 = kroužek vypnutý
 const GOAL_MAX = { s: 100000, w: 100, b: 300 };
@@ -628,7 +628,7 @@ $('#file').addEventListener('change', async e => {
   try {
     if (kind === 'json') {
       let j; try { j = JSON.parse(await file.text()); } catch { throw Error('Soubor není platná záloha.'); }
-      if (j?.app !== STORE) throw Error('Tohle není záloha Deníku chůze.');
+      if (j?.app !== STORE) throw Error('Tohle není záloha aplikace Šlapeto.');
       pending = sanitize(j.data);
       openDlg(`<h2>Obnovit zálohu?</h2><p>Záloha obsahuje ${nf0.format(Object.keys(pending.days).length)} dní. Nahradí všechno, co je teď v aplikaci (${nf0.format(Object.keys(db.days).length)} dní).</p><div class="row"><button class="btn2" data-close>Zrušit</button><button class="btn" id="doRestore">Nahradit zálohou</button></div>`);
     } else importPreview(await importer[kind](file, p => { const b = $('.bar2 i'); if (b) b.style.width = Math.min(100, p * 100) + '%'; }));
@@ -697,9 +697,9 @@ document.addEventListener('click', async e => {
   else if (b.id === 'doRestore') { const old = db; db = pending; if (!save()) { db = old; return; } dlg.close(); render(); toast('Záloha obnovena', () => { db = old; save(); render(); }); }
   else if (b.id === 'backup') {
     const data = { ...db, backup: today() };
-    if (await shareFile(`denik-chuze-${today()}.json`, JSON.stringify({ app: STORE, data }), 'application/json')) { db.backup = today(); save(); settingsDialog(); }
+    if (await shareFile(`slapeto-${today()}.json`, JSON.stringify({ app: STORE, data }), 'application/json')) { db.backup = today(); save(); settingsDialog(); }
   }
-  else if (b.id === 'csvOut') shareFile(`denik-chuze-${today()}.csv`, csvText(), 'text/csv');
+  else if (b.id === 'csvOut') shareFile(`slapeto-${today()}.csv`, csvText(), 'text/csv');
 });
 dlg.addEventListener('close', () => render());
 let rw = innerWidth;
