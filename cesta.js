@@ -65,55 +65,88 @@ function spot(km) {
   const here = between(SV[leg], SV[leg + 1], (pos - AT[leg]) / LEGS[leg]);
   return { pos, here, lat: Math.asin(here[2]) - 6 * RAD, lon: Math.atan2(here[1], here[0]) };
 }
-// Obsah zeměkoule při pohledu na daný střed (šířka a délka v radiánech).
-function globe(km, lat0 = spot(km).lat, lon0 = spot(km).lon) {
-  const { pos, here } = spot(km), R = 150, C = 160;
+// Pohled na kouli: střed (šířka a délka v radiánech) a přiblížení z. Souřadnice obrázku jsou 0 až 320.
+const R = 150, C = 160, ZOOM = 6;
+function look(lat0, lon0, z) {
   const sl = Math.sin(lat0), cl = Math.cos(lat0), so = Math.sin(lon0), co = Math.cos(lon0);
   const proj = v => { const a = v[0] * co + v[1] * so; return [-v[0] * so + v[1] * co, cl * v[2] - sl * a, sl * v[2] + cl * a]; };
-  const xy = p => `${(C + p[0] * R).toFixed(1)},${(C - p[1] * R).toFixed(1)}`;
+  const at = p => [C + p[0] * R * z, C - p[1] * R * z];
+  return { proj, at, xy: p => at(p).map(v => v.toFixed(1)).join(','), seen: p => p[2] > .02 && Math.hypot(p[0], p[1]) * z <= 1 };
+}
+function globe(km, lat0 = spot(km).lat, lon0 = spot(km).lon, z = 1, sel = -1) {
+  const { pos, here } = spot(km), { proj, at, xy, seen } = look(lat0, lon0, z);
   const land = clipLand(proj, xy);
   const line = (from, to) => { let d = '', pen = false; for (let i = 0; i < LEGS.length; i++) { const a = Math.max(from, AT[i]), b = Math.min(to, AT[i + 1]); if (b <= a) continue; const n = Math.max(2, Math.ceil((b - a) / 150)); for (let j = 0; j <= n; j++) { const p = proj(between(SV[i], SV[i + 1], (a + (b - a) * j / n - AT[i]) / LEGS[i])); if (p[2] <= 0) { pen = false; continue; } d += (pen ? 'L' : 'M') + xy(p); pen = true; } } return d; };
-  const dots = STOPS.slice(0, -1).map((s, i) => { const p = proj(SV[i]); return p[2] > .05 ? `<circle cx="${C + p[0] * R}" cy="${C - p[1] * R}" r="4" fill="${AT[i] <= pos ? 'var(--s)' : '#fff'}" stroke="#0b1a2c" stroke-width="1.5"/>` : ''; }).join('');
-  const h = proj(here), x = C + h[0] * R, y = C - h[1] * R;
-  const pin = h[2] < 0 ? '' : `<g transform="translate(${x} ${y})"><path d="M0,0L-14.5,-21A18,18 0 1 1 14.5,-21Z" fill="#07090b" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><g fill="none" stroke-width="4"><circle cy="-32" r="13" stroke="var(--s)"/><circle cy="-32" r="8" stroke="var(--w)"/><circle cy="-32" r="3" stroke="var(--b)"/></g></g>`;
-  return `<circle cx="${C}" cy="${C}" r="${R}" fill="#1b6fbd"/><path d="${land}" fill="#eef4f9"/><path d="${line(pos, LOOP)}" fill="none" stroke="#0b1a2c" stroke-width="1.6" stroke-dasharray="4 4" opacity=".55"/><path d="${line(0, pos)}" fill="none" stroke="var(--s)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>${dots}${pin}`;
+  const dots = STOPS.slice(0, -1).map((st, i) => { const p = proj(SV[i]); if (!seen(p)) return ''; const [x, y] = at(p); return `<circle cx="${x}" cy="${y}" r="${i === sel ? 6.5 : 4}" fill="${AT[i] <= pos ? 'var(--s)' : '#fff'}" stroke="${i === sel ? '#ffd23f' : '#0b1a2c'}" stroke-width="${i === sel ? 3 : 1.5}"/>`; }).join('');
+  let label = '';
+  if (sel >= 0) { const p = proj(SV[sel]); if (seen(p)) { const [x, y] = at(p), n = STOPS[sel][0], wd = n.length * 7.6 + 16, lx = Math.max(2, Math.min(318 - wd, x - wd / 2)), ly = y > 285 ? y - 34 : y + 11; label = `<g><rect x="${lx}" y="${ly}" width="${wd}" height="23" rx="7" fill="#0b1a2c"/><text x="${lx + wd / 2}" y="${ly + 16}" text-anchor="middle" fill="#fff" font-size="13.5" font-weight="650">${n}</text></g>`; } }
+  const h = proj(here), [x, y] = at(h);
+  const pin = !seen(h) ? '' : `<g transform="translate(${x} ${y})"><path d="M0,0L-14.5,-21A18,18 0 1 1 14.5,-21Z" fill="#07090b" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><g fill="none" stroke-width="4"><circle cy="-32" r="13" stroke="var(--s)"/><circle cy="-32" r="8" stroke="var(--w)"/><circle cy="-32" r="3" stroke="var(--b)"/></g></g>`;
+  return `<clipPath id="disc"><circle cx="${C}" cy="${C}" r="${R}"/></clipPath><circle cx="${C}" cy="${C}" r="${R}" fill="#1b6fbd"/><g clip-path="url(#disc)"><path d="${land}" fill="#eef4f9"/><path d="${line(pos, LOOP)}" fill="none" stroke="#0b1a2c" stroke-width="1.6" stroke-dasharray="4 4" opacity=".55"/><path d="${line(0, pos)}" fill="none" stroke="var(--s)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></g>${dots}${pin}${label}`;
 }
 
-/* Otáčení prstem: průhledný kruh nad zeměkoulí chytá tah, okolí dál posouvá stránku. */
-function globeControl(km) {
-  const svg = $('.globe svg'), pad2 = $('.spin'), back = $('#home'), home = spot(km);
-  let lat = home.lat, lon = home.lon, vx = 0, vy = 0, last = null, raf = 0;
-  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const draw = () => { svg.innerHTML = globe(km, lat, lon); };
+/* Ovládání zeměkoule: jeden prst otáčí, dva přibližují, klepnutí vybere město.
+   Prsty chytá průhledný kruh nad koulí, okolí dál posouvá stránku. */
+function globeControl(km, reached) {
+  const svg = $('.globe svg'), ball = $('.spin'), back = $('#home'), info = $('.city'), home = spot(km), hint = info.innerHTML;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, touch = new Map();
+  let { lat, lon } = home, z = 1, sel = -1, vx = 0, vy = 0, lastT = 0, raf = 0, due = false, tap = null;
+  const draw = () => { svg.innerHTML = globe(km, lat, lon, z, sel); };
+  const soon = () => { if (due) return; due = true; requestAnimationFrame(() => { due = false; if (svg.isConnected) draw(); }); };
+  const loop = f => { cancelAnimationFrame(raf); const run = t => { if (!svg.isConnected) return; if (f(t)) raf = requestAnimationFrame(run); }; raf = requestAnimationFrame(run); };
   const turn = (dx, dy) => {
-    const r = pad2.clientWidth / 2;
+    const r = ball.clientWidth / 2 * z;
     lon -= dx / r; lat = Math.max(-1.45, Math.min(1.45, lat + dy / r));
     lon = Math.atan2(Math.sin(lon), Math.cos(lon)); back.hidden = false;
   };
-  const loop = f => { cancelAnimationFrame(raf); const run = t => { if (!svg.isConnected) return; if (f(t)) raf = requestAnimationFrame(run); }; raf = requestAnimationFrame(run); };
-  let due = false; const soon = () => { if (due) return; due = true; requestAnimationFrame(() => { due = false; if (svg.isConnected) draw(); }); };
-  pad2.addEventListener('pointerdown', e => { if (last) return; cancelAnimationFrame(raf); pad2.setPointerCapture(e.pointerId); last = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }; vx = vy = 0; });
-  pad2.addEventListener('pointermove', e => {
-    if (e.pointerId !== last?.id) return;
-    const dx = e.clientX - last.x, dy = e.clientY - last.y, dt = Math.max(1, e.timeStamp - last.t);
-    if (!dx && !dy) return;
-    vx = vx * .6 + dx / dt * .4; vy = vy * .6 + dy / dt * .4;
-    last = { id: last.id, x: e.clientX, y: e.clientY, t: e.timeStamp }; turn(dx, dy); soon();
+  const grip = () => { // střed prstů a jejich vzdálenost
+    const p = [...touch.values()], x = p.reduce((a, q) => a + q.x, 0) / p.length, y = p.reduce((a, q) => a + q.y, 0) / p.length;
+    return { x, y, d: p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0 };
+  };
+  ball.addEventListener('pointerdown', e => {
+    if (touch.size > 1) return;
+    cancelAnimationFrame(raf); ball.setPointerCapture(e.pointerId);
+    touch.set(e.pointerId, { x: e.clientX, y: e.clientY }); vx = vy = 0; lastT = e.timeStamp;
+    tap = touch.size === 1 ? { x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
+  });
+  ball.addEventListener('pointermove', e => {
+    if (!touch.has(e.pointerId)) return;
+    const a = grip(); touch.set(e.pointerId, { x: e.clientX, y: e.clientY }); const b = grip();
+    if (tap) { if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 8) { touch.set(e.pointerId, { x: tap.x, y: tap.y }); return; } tap = null; }
+    if (a.d > 20 && b.d > 20) { z = Math.max(1, Math.min(ZOOM, z * b.d / a.d)); vx = vy = 0; back.hidden = false; }
+    const dx = b.x - a.x, dy = b.y - a.y, dt = Math.max(1, e.timeStamp - lastT); lastT = e.timeStamp;
+    if (touch.size === 1) { vx = vx * .6 + dx / dt * .4; vy = vy * .6 + dy / dt * .4; }
+    turn(dx, dy); soon();
   });
   const end = e => {
-    if (e.pointerId !== last?.id) return;
-    const idle = e.timeStamp - last.t > 80; last = null;
-    if (idle || calm || Math.hypot(vx, vy) < .05) return;
+    if (!touch.delete(e.pointerId)) return;
+    if (tap && e.type === 'pointerup' && e.timeStamp - tap.t < 500) { const t = tap; tap = null; return pick(t); }
+    tap = null;
+    if (touch.size || calm || e.timeStamp - lastT > 80 || Math.hypot(vx, vy) < .05) return;
     let t0 = performance.now(); // dojezd
     loop(t => { const dt = Math.min(40, Math.max(0, t - t0)); t0 = t; turn(vx * dt, vy * dt); const k = Math.exp(-dt / 320); vx *= k; vy *= k; draw(); return Math.hypot(vx, vy) > .015; });
   };
-  pad2.addEventListener('pointerup', end); pad2.addEventListener('pointercancel', end);
-  pad2.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+  ball.addEventListener('pointerup', end); ball.addEventListener('pointercancel', end);
+  for (const t of ['touchmove', 'gesturestart']) ball.addEventListener(t, e => e.preventDefault(), { passive: false });
+  function pick(t) {
+    const b = ball.getBoundingClientRect(), u = 2 * R / b.width, x = C - R + (t.x - b.left) * u, y = C - R + (t.y - b.top) * u;
+    const { proj, at, seen } = look(lat, lon, z), dist = p => { const q = proj(p); return seen(q) ? Math.hypot(at(q)[0] - x, at(q)[1] - y) : Infinity; };
+    let best = 24 * u; sel = -1;
+    SV.slice(0, -1).forEach((v, i) => { const d = dist(v); if (d < best) { best = d; sel = i; } });
+    const h = proj(home.here), [hx, hy] = at(h), onPin = sel < 0 && seen(h) && Math.hypot(hx - x, hy - 32 - y) < 24 * u;
+    info.innerHTML = sel >= 0 ? cityInfo(sel, km, reached) : onPin ? hereInfo(km) : hint; draw();
+  }
   back.addEventListener('click', () => {
-    const a = lat, b = lon, d = Math.atan2(Math.sin(home.lon - b), Math.cos(home.lon - b)), t0 = performance.now(); back.hidden = true;
-    loop(t => { const p = calm ? 1 : Math.min(1, Math.max(0, (t - t0) / 500)), q = 1 - (1 - p) ** 3; lat = a + (home.lat - a) * q; lon = b + d * q; if (p === 1) ({ lat, lon } = home); draw(); return p < 1; });
+    const a = lat, b = lon, c = z, d = Math.atan2(Math.sin(home.lon - b), Math.cos(home.lon - b)), t0 = performance.now(); back.hidden = true;
+    loop(t => { const p = calm ? 1 : Math.min(1, Math.max(0, (t - t0) / 500)), q = 1 - (1 - p) ** 3; lat = a + (home.lat - a) * q; lon = b + d * q; z = c + (1 - c) * q; if (p === 1) ({ lat, lon } = home); draw(); return p < 1; });
   });
 }
+const cityInfo = (i, km, reached) => {
+  const loops = Math.floor(km / LOOP), at = loops * LOOP + AT[i], hit = reached.find(r => Math.abs(r.at - at) < .01);
+  const state = i === 0 && !loops ? 'Tady cesta začíná i končí.' : hit ? `Dorazil jsi ${hit.on}.` : `Zbývá ti ${nf0.format(Math.ceil(at - km))} km.`;
+  return `<b>${STOPS[i][0]}</b><span>${nf0.format(AT[i])}. km cesty. ${state}</span>`;
+};
+const hereInfo = km => { const p = km % LOOP, n = AT.findIndex(a => a > p + 1e-6); return `<b>Tady jsi</b><span>Úsek ${STOPS[n - 1][0]} – ${STOPS[n][0]}, hotovo ${nf0.format((p - AT[n - 1]) / LEGS[n - 1] * 100)} %.</span>`; };
 
 function tripView() {
   const y = today().slice(0, 4), rows = timeline().filter(([k]) => ui.trip === 'all' || k.slice(0, 4) === y);
@@ -125,9 +158,9 @@ function tripView() {
   const pos = km % LOOP, next = AT.findIndex(a => a > pos + 1e-6), left = AT[next] - pos;
   const from = addDays(today(), -30), last = rows.filter(([k, , mon]) => !mon && k >= from), pace = last.reduce((a, [, r]) => a + (r.w || 0) + (r.b || 0), 0) / 30;
   const loops = Math.floor(km / LOOP);
-  ui.km = km;
+  ui.km = km; ui.reached = [...reached];
   return `<div class="seg" role="group" aria-label="Od kdy počítat">${[['all', 'Od začátku'], ['year', 'Letos']].map(([k, n]) => `<button data-trip="${k}" aria-pressed="${ui.trip === k}">${n}</button>`).join('')}</div>
-  <div class="globe"><div class="ball"><svg viewBox="0 0 320 320" role="img" aria-label="Zeměkoule s tvojí cestou, otáčí se prstem">${globe(km)}</svg><div class="spin"></div><button class="icon" id="home" aria-label="Zpět na moji polohu" hidden><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button></div><div class="gl"><div><span>Ušel a ujel jsi</span><b class="num">${nf0.format(km)} km</b></div><div><span>Další: ${STOPS[next][0]}</span><b class="num">${nf0.format(Math.ceil(left))} km</b></div></div></div>
+  <div class="globe"><div class="ball"><svg viewBox="0 0 320 320" role="img" aria-label="Zeměkoule s tvojí cestou, otáčí se prstem">${globe(km)}</svg><div class="spin"></div><button class="icon" id="home" aria-label="Zpět na moji polohu" hidden><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button></div><div class="city" aria-live="polite"><span>Klepni na město a uvidíš podrobnosti. Dvěma prsty přiblížíš.</span></div><div class="gl"><div><span>Ušel a ujel jsi</span><b class="num">${nf0.format(km)} km</b></div><div><span>Další: ${STOPS[next][0]}</span><b class="num">${nf0.format(Math.ceil(left))} km</b></div></div></div>
   <div class="card"><div class="row"><b>Cesta kolem světa${loops ? `, ${loops + 1}. kolo` : ''}</b><span class="num">${nf1.format(pos / LOOP * 100)} %</span></div><div class="prog"><i style="width:${pos / LOOP * 100}%;background:var(--s)"></i></div>
   <div class="muted">${nf0.format(LOOP)} km z Prahy do Prahy, města jsou spojená vzdušnou čarou. Počítá se chůze i kolo.${pace > .5 ? ` Tempem posledních 30 dní budeš v dalším městě asi za ${dnu(Math.ceil(left / pace))}.` : ''}</div></div>
   ${reached.length ? `<div class="card scroll"><h2>Navštívená města</h2><table><thead><tr><th>Město</th><th>Km</th><th>Kdy</th></tr></thead><tbody>${reached.reverse().map(r => `<tr><td>${r.name}</td><td>${nf0.format(r.at)}</td><td>${r.on}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
