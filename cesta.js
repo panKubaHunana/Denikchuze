@@ -9,12 +9,18 @@ function between(a, b, t) {
   const p = Math.sin((1 - t) * w) / Math.sin(w), q = Math.sin(t * w) / Math.sin(w);
   return [0, 1, 2].map(i => p * a[i] + q * b[i]);
 }
-const SV = STOPS.map(s => vec(s[1], s[2]));
-const LEGS = STOPS.slice(1).map(x => x[3]); // km pěšky, 0 = přeprava lodí
-const AT = LEGS.reduce((a, d) => [...a, a.at(-1) + d], [0]); // km od startu ke každému městu
-const LOOP = AT.at(-1);
+let STOPS, SV, LEGS, AT, LOOP, routeOn;
+// Přepočítá pomocná pole, když se změní vybraná trasa (db.route).
+function useRoute() {
+  if (routeOn === db.route) return; routeOn = db.route; STOPS = ROUTES[routeOn].stops;
+  SV = STOPS.map(s => vec(s[1], s[2]));
+  LEGS = STOPS.slice(1).map(x => x[3]); // km pěšky, 0 = přeprava lodí
+  AT = LEGS.reduce((a, d) => [...a, a.at(-1) + d], [0]); // km od startu ke každému městu
+  LOOP = AT.at(-1);
+}
 
 // Zápisy v čase: dny, a za měsíce bez denních zápisů měsíční souhrny (k poslednímu dni měsíce).
+const up = x => Math.ceil(x - 1e-6); // zaokrouhlení nahoru bez chyby desetinných čísel
 function timeline() {
   const has = new Set(Object.keys(db.days).map(k => k.slice(0, 7)));
   const m = Object.entries(db.months).filter(([ym]) => !has.has(ym)).map(([ym, r]) => [`${ym}-${pad(daysIn(ym))}`, r, true]);
@@ -139,7 +145,7 @@ function globeControl(km, reached) {
 }
 const cityInfo = (i, km, reached) => {
   const loops = Math.floor(km / LOOP), at = loops * LOOP + AT[i], hit = reached.find(r => Math.abs(r.at - at) < .01);
-  const state = i === 0 && !loops ? 'Tady cesta začíná i končí.' : hit ? `Dorazil jsi ${hit.on}.` : `Zbývá ti ${nf0.format(Math.ceil(at - km))} km.`;
+  const state = i === 0 && !loops ? 'Tady cesta začíná i končí.' : hit ? `Dorazil jsi ${hit.on}.` : `Zbývá ti ${nf0.format(up(at - km))} km.`;
   return `<b>${STOPS[i][0]}</b><span>${nf0.format(AT[i])}. km cesty. ${state}</span>`;
 };
 const hereInfo = km => { const p = km % LOOP, n = AT.findIndex(a => a > p + 1e-6); return `<b>Tady jsi</b><span>Úsek ${STOPS[n - 1][0]} – ${STOPS[n][0]}, hotovo ${nf0.format((p - AT[n - 1]) / LEGS[n - 1] * 100)} %.</span>`; };
@@ -148,7 +154,7 @@ const hereInfo = km => { const p = km % LOOP, n = AT.findIndex(a => a > p + 1e-6
 // Dnešní den se do náskoku nepočítá, dokud neskončí, aby rozepsaný den nevypadal jako zpoždění.
 const daysTo = (a, b) => Math.round((toUTC(b) - toUTC(a)) / 864e5);
 function planState() {
-  const { from, to } = db.plan; if (!to) return null;
+  useRoute(); const { from, to } = db.plan; if (!to) return null;
   const t = today(), d0 = t > from ? t : from; let km = 0, base = 0, before = 0, now = 0, end = '';
   for (const [k, r, mon] of timeline()) {
     const v = (r.w || 0) + (r.b || 0); km += v;
@@ -161,7 +167,7 @@ function planState() {
 const day3 = k => fmtDate(k, { day: 'numeric', month: 'numeric', year: 'numeric' });
 function planBar() {
   const el = $('#planBar'), p = ui.tab === 'stats' && ui.s === 'trip' ? null : planState(); el.hidden = !p; if (!p) return;
-  el.innerHTML = p.end ? `<span class="pc"><small>Cesta kolem světa</small><b>Hotovo, jsi doma!</b></span>` : `<span class="pc"><small>Do Hradce zbývá</small><b class="num">${nf0.format(Math.ceil(p.left))} km</b></span><span class="pc"><small>Do ${day3(p.to)}</small><b class="num">${p.days >= 0 ? dnu(p.days) : 'termín uplynul'}</b></span>`
+  el.innerHTML = p.end ? `<span class="pc"><small>Cesta kolem světa</small><b>Hotovo, jsi doma!</b></span>` : `<span class="pc"><small>Do Hradce zbývá</small><b class="num">${nf0.format(up(p.left))} km</b></span><span class="pc"><small>Do ${day3(p.to)}</small><b class="num">${p.days >= 0 ? dnu(p.days) : 'termín uplynul'}</b></span>`
     + (ui.tab === 'day' && p.need ? `<span class="pn">${todayLine(p)}</span>` : '');
 }
 const todayLine = p => !p.begun ? `Od ${day3(db.plan.from)} potřebuješ ${nf1.format(p.need)} km denně` : p.now >= p.need ? `Dnešních ${nf1.format(p.need)} km máš splněno` : `Dnes potřebuješ ${nf1.format(p.need)} km, máš ${nf1.format(p.now)} km`;
@@ -171,7 +177,7 @@ function planCard() {
   const head = `<div class="card"><div class="row"><b>Cíl: Hradec Králové ${day3(p.to)}</b><button class="link" id="planEdit">Upravit</button></div>`;
   if (p.end) return head + `<p class="muted">Celou cestu jsi dokončil ${p.end}. Gratulace!</p></div>`;
   const state = !p.need ? 'Termín už uplynul. Můžeš si nastavit nový.' : Math.abs(p.diff) < .5 || !p.started ? (p.started ? 'Jdeš přesně podle plánu.' : '') : p.diff > 0 ? `Jsi napřed o ${nf0.format(p.diff)} km.` : `Jsi pozadu o ${nf0.format(-p.diff)} km.`;
-  return head + `<div class="pgrid"><div><small>Zbývá</small><b class="num">${nf0.format(Math.ceil(p.left))} km</b></div><div><small>Do termínu</small><b class="num">${p.days >= 0 ? dnu(p.days) : '–'}</b></div><div><small>Denně</small><b class="num">${p.need ? nf1.format(p.need) + ' km' : '–'}</b></div></div>
+  return head + `<div class="pgrid"><div><small>Zbývá</small><b class="num">${nf0.format(up(p.left))} km</b></div><div><small>Do termínu</small><b class="num">${p.days >= 0 ? dnu(p.days) : '–'}</b></div><div><small>Denně</small><b class="num">${p.need ? nf1.format(p.need) + ' km' : '–'}</b></div></div>
   <p class="muted">${[state, p.need ? todayLine(p) + '.' : ''].filter(Boolean).join(' ')} Počítá se chůze i kolo.</p></div>`;
 }
 function planDialog() {
@@ -189,6 +195,7 @@ function sections(pos) {
   return `<div class="card scroll"><h2>Úseky trasy</h2><table><thead><tr><th>Úsek</th><th>Délka</th><th>Hotovo</th></tr></thead><tbody>${out.map(u => { const p = Math.max(0, Math.min(1, (pos - u.a) / (u.b - u.a))); return `<tr><td>${u.n}</td><td>${nf0.format(u.b - u.a)} km</td><td>${p >= 1 ? '✓' : p > 0 ? nf0.format(Math.floor(p * 100)) + ' %' : '–'}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 function tripView() {
+  useRoute();
   const y = today().slice(0, 4), rows = timeline().filter(([k]) => ui.trip === 'all' || k.slice(0, 4) === y);
   let km = 0; const reached = [];
   for (const [k, r, mon] of rows) {
@@ -200,8 +207,9 @@ function tripView() {
   const loops = Math.floor(km / LOOP);
   ui.km = km; ui.reached = [...reached];
   return `<div class="seg" role="group" aria-label="Od kdy počítat">${[['all', 'Od začátku'], ['year', 'Letos']].map(([k, n]) => `<button data-trip="${k}" aria-pressed="${ui.trip === k}">${n}</button>`).join('')}</div>
-  <div class="globe"><div class="ball"><svg viewBox="0 0 320 320" role="img" aria-label="Zeměkoule s tvojí cestou, otáčí se prstem">${globe(km)}</svg><div class="spin"></div><button class="icon" id="home" aria-label="Zpět na moji polohu" hidden><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button></div><div class="city" aria-live="polite"><span>Klepni na město a uvidíš podrobnosti. Dvěma prsty přiblížíš.</span></div><div class="gl"><div><span>Ušel a ujel jsi</span><b class="num">${nf0.format(km)} km</b></div><div><span>Další: ${STOPS[next][0]}</span><b class="num">${nf0.format(Math.ceil(left))} km</b></div></div></div>
-  ${planCard()}<div class="card"><div class="row"><b>Cesta kolem světa${loops ? `, ${loops + 1}. kolo` : ''}</b><span class="num">${nf1.format(pos / LOOP * 100)} %</span></div><div class="prog"><i style="width:${pos / LOOP * 100}%;background:var(--s)"></i></div>
+  <div class="globe"><div class="ball"><svg viewBox="0 0 320 320" role="img" aria-label="Zeměkoule s tvojí cestou, otáčí se prstem">${globe(km)}</svg><div class="spin"></div><button class="icon" id="home" aria-label="Zpět na moji polohu" hidden><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button></div><div class="city" aria-live="polite"><span>Klepni na město a uvidíš podrobnosti. Dvěma prsty přiblížíš.</span></div><div class="gl"><div><span>Ušel a ujel jsi</span><b class="num">${nf0.format(km)} km</b></div><div><span>Další: ${STOPS[next][0]}</span><b class="num">${nf0.format(up(left))} km</b></div></div></div>
+  ${planCard()}<div class="card"><h2>Trasa</h2><div class="seg" role="group" aria-label="Trasa">${Object.entries(ROUTES).map(([k, r]) => `<button data-route="${k}" aria-pressed="${db.route === k}">${r.name}</button>`).join('')}</div><div class="muted">${ROUTES[db.route].note} Tvoje kilometry se přepnutím nemění.</div></div>
+  <div class="card"><div class="row"><b>Cesta kolem světa${loops ? `, ${loops + 1}. kolo` : ''}</b><span class="num">${nf1.format(pos / LOOP * 100)} %</span></div><div class="prog"><i style="width:${pos / LOOP * 100}%;background:var(--s)"></i></div>
   <div class="muted">${nf0.format(LOOP)} km po souši z Hradce Králové zpět do Hradce Králové. Moře se překonává lodí (tečkovaně) a do kilometrů se nepočítá.${pace > .5 ? ` Tempem posledních 30 dní budeš v dalším místě asi za ${dnu(Math.ceil(left / pace))}.` : ''}</div></div>
   ${sections(pos)}
   ${reached.length ? `<div class="card scroll"><h2>Navštívená místa</h2><table><thead><tr><th>Místo</th><th>Km</th><th>Kdy</th></tr></thead><tbody>${reached.reverse().slice(0, ui.allStops ? undefined : 8).map(r => `<tr><td>${r.name}</td><td>${nf0.format(r.at)}</td><td>${r.on}</td></tr>`).join('')}</tbody></table>${reached.length > 8 ? `<button class="btn2 wide2" id="allStops">${ui.allStops ? 'Zobrazit méně' : `Zobrazit všech ${reached.length}`}</button>` : ''}</div>` : ''}`;

@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '2.0';
+const VERSION = '2.1';
 
 /* ---------- Pomocné funkce: data a čísla ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -62,7 +62,7 @@ function cleanRec(r, scale = 1) {
   return o.s == null && o.w == null && o.b == null ? null : o;
 }
 function sanitize(x) {
-  const out = { v: 1, days: {}, months: {}, yg: {}, plan: { from: '2026-12-26', to: '2032-02-23' }, set: structuredClone(DEFAULTS), backup: null }; // plan.to '' = odpočet vypnutý
+  const out = { v: 1, days: {}, months: {}, yg: {}, plan: { from: '2026-12-26', to: '2032-02-23' }, route: 'asie', set: structuredClone(DEFAULTS), backup: null }; // plan.to '' = odpočet vypnutý
   for (const [k, r] of Object.entries(x?.days || {})) { const c = isDate(k) && cleanRec(r); if (c) out.days[k] = c; }
   for (const [k, r] of Object.entries(x?.months || {})) { const c = isMonth(k) && cleanRec(r, 31); if (c) out.months[k] = c; }
   if (x?.set?.step >= 30 && x.set.step <= 150) out.set.step = x.set.step;
@@ -70,6 +70,7 @@ function sanitize(x) {
   for (const [y, g] of Object.entries(x?.yg || {})) if (/^20\d\d$/.test(y) && g) { const o = {}; for (const f of ['s', 'w', 'b']) if (g[f] > 0 && g[f] <= YEAR_MAX[f]) o[f] = g[f]; if (Object.keys(o).length) out.yg[y] = o; }
   if (x?.plan?.to === '' || isDate(x?.plan?.to)) out.plan.to = x.plan.to;
   if (isDate(x?.plan?.from)) out.plan.from = x.plan.from;
+  if (x?.route === 'klid') out.route = 'klid';
   if (typeof x?.backup === 'string') out.backup = x.backup;
   return out;
 }
@@ -770,6 +771,7 @@ document.addEventListener('click', async e => {
   else if (b.id === 'today') go(ui.tab, today());
   else if (d.s) { ui.s = d.s; render(); scrollTo(0, 0); }
   else if (d.trip) { ui.trip = d.trip; render(); }
+  else if (d.route) { const y = scrollY; db.route = d.route; ui.allStops = false; save(); render(); scrollTo(0, y); toast(`Trasa: ${ROUTES[d.route].name}`); }
   else if (b.id === 'planBar') { ui.s = 'trip'; go('stats'); }
   else if (b.id === 'planEdit') planDialog();
   else if (b.id === 'allStops') { ui.allStops = !ui.allStops; render(); }
