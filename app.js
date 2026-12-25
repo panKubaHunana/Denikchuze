@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.8';
+const VERSION = '1.9';
 
 /* ---------- Pomocné funkce: data a čísla ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -62,12 +62,14 @@ function cleanRec(r, scale = 1) {
   return o.s == null && o.w == null && o.b == null ? null : o;
 }
 function sanitize(x) {
-  const out = { v: 1, days: {}, months: {}, yg: {}, set: structuredClone(DEFAULTS), backup: null };
+  const out = { v: 1, days: {}, months: {}, yg: {}, plan: { from: '2026-12-26', to: '2032-02-23' }, set: structuredClone(DEFAULTS), backup: null }; // plan.to '' = odpočet vypnutý
   for (const [k, r] of Object.entries(x?.days || {})) { const c = isDate(k) && cleanRec(r); if (c) out.days[k] = c; }
   for (const [k, r] of Object.entries(x?.months || {})) { const c = isMonth(k) && cleanRec(r, 31); if (c) out.months[k] = c; }
   if (x?.set?.step >= 30 && x.set.step <= 150) out.set.step = x.set.step;
   for (const f of ['s', 'w', 'b']) { const g = x?.set?.goals?.[f]; if (g >= 0 && g <= GOAL_MAX[f]) out.set.goals[f] = g; }
   for (const [y, g] of Object.entries(x?.yg || {})) if (/^20\d\d$/.test(y) && g) { const o = {}; for (const f of ['s', 'w', 'b']) if (g[f] > 0 && g[f] <= YEAR_MAX[f]) o[f] = g[f]; if (Object.keys(o).length) out.yg[y] = o; }
+  if (x?.plan?.to === '' || isDate(x?.plan?.to)) out.plan.to = x.plan.to;
+  if (isDate(x?.plan?.from)) out.plan.from = x.plan.from;
   if (typeof x?.backup === 'string') out.backup = x.backup;
   return out;
 }
@@ -400,7 +402,7 @@ function fillDay(r, skip) {
     if (f !== skip || !h.classList.contains('err')) { h.className = 'hint'; h.textContent = est ? `Přepočteno z ${f === 's' ? 'kilometrů' : 'kroků'}. Přesnou hodnotu můžeš přepsat.` : r.z?.includes(f) ? 'Načteno ze Zdraví.' : ''; }
   }
 }
-function underDay() {
+function underDay() { planBar();
   const r = db.days[ui.date];
   let h = '';
   if (r) h += '<button class="link danger" id="delDay">Smazat zápis dne</button>';
@@ -752,7 +754,7 @@ function render() {
   $('#nav').innerHTML = TABS.map(([k, n]) => `<button data-tab="${k}" ${ui.tab === k ? 'aria-current="page"' : ''}><svg class="i" viewBox="0 0 24 24">${ICONS[k]}</svg>${n}</button>`).join('');
   VIEWS[ui.tab]();
   const d = ui.date, t = today(), same = { day: d === t, week: monday(d) === monday(t), month: d.slice(0, 7) === t.slice(0, 7), year: d.slice(0, 4) === t.slice(0, 4), stats: true }[ui.tab];
-  $('#today').hidden = same;
+  $('#today').hidden = same; planBar();
 }
 const go = (tab, date) => { ui.tab = tab; if (date) ui.date = date > today() ? today() : date; render(); scrollTo(0, 0); };
 function step(n) {
@@ -768,6 +770,10 @@ document.addEventListener('click', async e => {
   else if (b.id === 'today') go(ui.tab, today());
   else if (d.s) { ui.s = d.s; render(); scrollTo(0, 0); }
   else if (d.trip) { ui.trip = d.trip; render(); }
+  else if (b.id === 'planBar') { ui.s = 'trip'; go('stats'); }
+  else if (b.id === 'planEdit') planDialog();
+  else if (b.id === 'planSave') savePlan($('#p-to').value);
+  else if (b.id === 'planOff') savePlan(null);
   else if (d.yg) yearGoalDialog(+d.yg);
   else if (d.ygsave) saveYearGoal(+d.ygsave);
   else if (d.day) go('day', d.day);

@@ -112,6 +112,11 @@ tr.sum td{font-weight:700}
 .btn{background:var(--btn);color:#fff;font-weight:650;border-radius:12px;padding:0 18px;min-height:48px}
 .btn:disabled{opacity:.5}
 .btn2{background:var(--field);border-radius:12px;padding:0 16px;font-weight:600;min-height:48px}
+#planBar{width:100%;display:grid;grid-template-columns:1fr auto;gap:2px 12px;text-align:left;background:var(--card);border-radius:16px;padding:9px 14px;margin:0 0 10px;height:auto}
+#planBar small,.pgrid small{display:block;font-size:12.5px;color:var(--ink2);font-weight:400}#planBar b{font-size:18px;color:var(--ink);letter-spacing:-.01em;white-space:nowrap}#planBar .pc:nth-child(2){text-align:right}
+#planBar .pn{grid-column:1/-1;font-size:14px;color:var(--ink2);font-weight:400;border-top:1px solid var(--line);padding-top:6px;margin-top:4px}
+.pgrid{display:flex;justify-content:space-between;gap:10px;margin:12px 0 10px}.pgrid b{font-size:19px;letter-spacing:-.01em;white-space:nowrap}
+#p-to{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:44px}
 .pill{margin-left:auto;margin-right:6px;background:var(--btn);color:#fff;border-radius:22px;padding:0 18px;font-weight:650}
 [hidden]{display:none!important}
 .wide2{width:100%}.card>.wide2{margin-top:6px}
@@ -119,6 +124,7 @@ tr.sum td{font-weight:700}
 .prog em{position:absolute;top:-4px;width:2.5px;height:18px;margin-left:-1px;background:var(--ink);border-radius:2px}
 .yg{padding:12px 0 6px}.dot{display:inline-block}
 .cmp td:first-child .dot{margin-right:8px}.yg .dot{margin-right:4px}
+@media (max-width:360px){.pgrid{gap:6px}.pgrid b{font-size:15.5px}#planBar b{font-size:17px}}
 @media (max-width:360px){.cmp{font-size:13px;letter-spacing:-.02em}.cmp td,.cmp th{padding-left:2px;padding-right:2px}.cmp td:first-child .dot{width:8px;height:8px}.cmp th{font-size:12px}.cmp td:first-child .dot{margin-right:4px}}
 .cmp .up{color:var(--ok);font-weight:650}.cmp th,.cmp td{white-space:nowrap}.card>table+.muted{margin:10px 0 0}
 input.small{font-size:20px}
@@ -166,6 +172,7 @@ nav button[aria-current=page]{color:var(--btn);font-weight:650}
 <body>
 <div class="wrap">
   <header><h1>Šlapeto</h1><button class="pill" id="today" hidden>Dnes</button><button class="icon" id="openSet" aria-label="Nastavení a data"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button></header>
+  <button id="planBar" aria-label="Plán cesty kolem světa" hidden></button>
   <main id="view"></main>
 </div>
 <nav aria-label="Přehledy"><div class="wrap" id="nav"></div></nav>
