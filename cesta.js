@@ -1,11 +1,5 @@
 'use strict';
 /* Virtuální cesta kolem světa a odznaky. Funkce a data z app.js se používají až při vykreslení. */
-const STOPS = [['Praha', 50.08, 14.43], ['Vídeň', 48.21, 16.37], ['Budapešť', 47.5, 19.04], ['Bělehrad', 44.82, 20.46], ['Sofie', 42.7, 23.32],
-  ['Istanbul', 41.01, 28.98], ['Ankara', 39.93, 32.86], ['Tbilisi', 41.72, 44.79], ['Baku', 40.41, 49.87], ['Samarkand', 39.65, 66.96],
-  ['Dillí', 28.61, 77.21], ['Káthmándú', 27.72, 85.32], ['Bangkok', 13.76, 100.5], ['Singapur', 1.35, 103.82], ['Darwin', -12.46, 130.84],
-  ['Sydney', -33.87, 151.21], ['Auckland', -36.85, 174.76], ['Honolulu', 21.31, -157.86], ['San Francisco', 37.77, -122.42], ['Denver', 39.74, -104.99],
-  ['Chicago', 41.88, -87.63], ['New York', 40.71, -74.01], ['Reykjavík', 64.15, -21.94], ['Edinburgh', 55.95, -3.19], ['Londýn', 51.51, -0.13],
-  ['Paříž', 48.86, 2.35], ['Praha', 50.08, 14.43]];
 const RAD = Math.PI / 180;
 const vec = (lat, lon) => [Math.cos(lat * RAD) * Math.cos(lon * RAD), Math.cos(lat * RAD) * Math.sin(lon * RAD), Math.sin(lat * RAD)];
 const angle = (a, b) => Math.acos(Math.min(1, Math.max(-1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])));
@@ -16,7 +10,7 @@ function between(a, b, t) {
   return [0, 1, 2].map(i => p * a[i] + q * b[i]);
 }
 const SV = STOPS.map(s => vec(s[1], s[2]));
-const LEGS = SV.slice(1).map((v, i) => angle(SV[i], v) * 6371);
+const LEGS = STOPS.slice(1).map(x => x[3]); // km pěšky, 0 = přeprava lodí
 const AT = LEGS.reduce((a, d) => [...a, a.at(-1) + d], [0]); // km od startu ke každému městu
 const LOOP = AT.at(-1);
 
@@ -73,16 +67,18 @@ function look(lat0, lon0, z) {
   const at = p => [C + p[0] * R * z, C - p[1] * R * z];
   return { proj, at, xy: p => at(p).map(v => v.toFixed(1)).join(','), seen: p => p[2] > .02 && Math.hypot(p[0], p[1]) * z <= 1 };
 }
+const shown = (i, z) => STOPS[i][5] || z >= 2.2; // menší místa až po přiblížení
 function globe(km, lat0 = spot(km).lat, lon0 = spot(km).lon, z = 1, sel = -1) {
   const { pos, here } = spot(km), { proj, at, xy, seen } = look(lat0, lon0, z);
   const land = clipLand(proj, xy);
-  const line = (from, to) => { let d = '', pen = false; for (let i = 0; i < LEGS.length; i++) { const a = Math.max(from, AT[i]), b = Math.min(to, AT[i + 1]); if (b <= a) continue; const n = Math.max(2, Math.ceil((b - a) / 150)); for (let j = 0; j <= n; j++) { const p = proj(between(SV[i], SV[i + 1], (a + (b - a) * j / n - AT[i]) / LEGS[i])); if (p[2] <= 0) { pen = false; continue; } d += (pen ? 'L' : 'M') + xy(p); pen = true; } } return d; };
-  const dots = STOPS.slice(0, -1).map((st, i) => { const p = proj(SV[i]); if (!seen(p)) return ''; const [x, y] = at(p); return `<circle cx="${x}" cy="${y}" r="${i === sel ? 6.5 : 4}" fill="${AT[i] <= pos ? 'var(--s)' : '#fff'}" stroke="${i === sel ? '#ffd23f' : '#0b1a2c'}" stroke-width="${i === sel ? 3 : 1.5}"/>`; }).join('');
+  const ships = STOPS.slice(1).map((x, i) => { if (x[3]) return ''; let d = '', pen = false; for (let j = 0; j <= 60; j++) { const p = proj(between(SV[i], SV[i + 1], j / 60)); if (p[2] <= 0) { pen = false; continue; } d += (pen ? 'L' : 'M') + xy(p); pen = true; } return d; }).join('');
+  const line = (from, to) => { let d = '', pen = false; for (let i = 0; i < LEGS.length; i++) { const a = Math.max(from, AT[i]), b = Math.min(to, AT[i + 1]); if (b <= a) { pen = false; continue; } const n = Math.max(2, Math.ceil((b - a) / 150)); for (let j = 0; j <= n; j++) { const p = proj(between(SV[i], SV[i + 1], (a + (b - a) * j / n - AT[i]) / LEGS[i])); if (p[2] <= 0) { pen = false; continue; } d += (pen ? 'L' : 'M') + xy(p); pen = true; } } return d; };
+  const dots = STOPS.slice(0, -1).map((st, i) => { const p = proj(SV[i]); if (!seen(p) || !(i === sel || shown(i, z))) return ''; const [x, y] = at(p); return `<circle cx="${x}" cy="${y}" r="${i === sel ? 6.5 : st[5] ? 4 : 3}" fill="${AT[i] <= pos ? 'var(--s)' : '#fff'}" stroke="${i === sel ? '#ffd23f' : '#0b1a2c'}" stroke-width="${i === sel ? 3 : 1.5}"/>`; }).join('');
   let label = '';
   if (sel >= 0) { const p = proj(SV[sel]); if (seen(p)) { const [x, y] = at(p), n = STOPS[sel][0], wd = n.length * 7.6 + 16, lx = Math.max(2, Math.min(318 - wd, x - wd / 2)), ly = y > 285 ? y - 34 : y + 11; label = `<g><rect x="${lx}" y="${ly}" width="${wd}" height="23" rx="7" fill="#0b1a2c"/><text x="${lx + wd / 2}" y="${ly + 16}" text-anchor="middle" fill="#fff" font-size="13.5" font-weight="650">${n}</text></g>`; } }
   const h = proj(here), [x, y] = at(h);
   const pin = !seen(h) ? '' : `<g transform="translate(${x} ${y})"><path d="M0,0L-14.5,-21A18,18 0 1 1 14.5,-21Z" fill="#07090b" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><g fill="none" stroke-width="4"><circle cy="-32" r="13" stroke="var(--s)"/><circle cy="-32" r="8" stroke="var(--w)"/><circle cy="-32" r="3" stroke="var(--b)"/></g></g>`;
-  return `<clipPath id="disc"><circle cx="${C}" cy="${C}" r="${R}"/></clipPath><circle cx="${C}" cy="${C}" r="${R}" fill="#1b6fbd"/><g clip-path="url(#disc)"><path d="${land}" fill="#eef4f9"/><path d="${line(pos, LOOP)}" fill="none" stroke="#0b1a2c" stroke-width="1.6" stroke-dasharray="4 4" opacity=".55"/><path d="${line(0, pos)}" fill="none" stroke="var(--s)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></g>${dots}${pin}${label}`;
+  return `<clipPath id="disc"><circle cx="${C}" cy="${C}" r="${R}"/></clipPath><circle cx="${C}" cy="${C}" r="${R}" fill="#1b6fbd"/><g clip-path="url(#disc)"><path d="${land}" fill="#eef4f9"/><path d="${ships}" fill="none" stroke="#9fe3ff" stroke-width="1.8" stroke-dasharray="1 5" stroke-linecap="round"/><path d="${line(pos, LOOP)}" fill="none" stroke="#0b1a2c" stroke-width="1.6" stroke-dasharray="4 4" opacity=".55"/><path d="${line(0, pos)}" fill="none" stroke="var(--s)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></g>${dots}${pin}${label}`;
 }
 
 /* Ovládání zeměkoule: jeden prst otáčí, dva přibližují, klepnutí vybere město.
@@ -131,8 +127,8 @@ function globeControl(km, reached) {
   function pick(t) {
     const b = ball.getBoundingClientRect(), u = 2 * R / b.width, x = C - R + (t.x - b.left) * u, y = C - R + (t.y - b.top) * u;
     const { proj, at, seen } = look(lat, lon, z), dist = p => { const q = proj(p); return seen(q) ? Math.hypot(at(q)[0] - x, at(q)[1] - y) : Infinity; };
-    let best = 24 * u; sel = -1;
-    SV.slice(0, -1).forEach((v, i) => { const d = dist(v); if (d < best) { best = d; sel = i; } });
+    const sel0 = sel; let best = 24 * u; sel = -1;
+    SV.slice(0, -1).forEach((v, i) => { if (i !== sel0 && !shown(i, z)) return; const d = dist(v); if (d < best) { best = d; sel = i; } });
     const h = proj(home.here), [hx, hy] = at(h), onPin = sel < 0 && seen(h) && Math.hypot(hx - x, hy - 32 - y) < 24 * u;
     info.innerHTML = sel >= 0 ? cityInfo(sel, km, reached) : onPin ? hereInfo(km) : hint; draw();
   }
@@ -165,14 +161,14 @@ function planState() {
 const day3 = k => fmtDate(k, { day: 'numeric', month: 'numeric', year: 'numeric' });
 function planBar() {
   const el = $('#planBar'), p = ui.tab === 'stats' && ui.s === 'trip' ? null : planState(); el.hidden = !p; if (!p) return;
-  el.innerHTML = p.end ? `<span class="pc"><small>Cesta kolem světa</small><b>Hotovo, jsi v Praze!</b></span>` : `<span class="pc"><small>Do Prahy zbývá</small><b class="num">${nf0.format(Math.ceil(p.left))} km</b></span><span class="pc"><small>Do ${day3(p.to)}</small><b class="num">${p.days >= 0 ? dnu(p.days) : 'termín uplynul'}</b></span>`
+  el.innerHTML = p.end ? `<span class="pc"><small>Cesta kolem světa</small><b>Hotovo, jsi doma!</b></span>` : `<span class="pc"><small>Do Hradce zbývá</small><b class="num">${nf0.format(Math.ceil(p.left))} km</b></span><span class="pc"><small>Do ${day3(p.to)}</small><b class="num">${p.days >= 0 ? dnu(p.days) : 'termín uplynul'}</b></span>`
     + (ui.tab === 'day' && p.need ? `<span class="pn">${todayLine(p)}</span>` : '');
 }
 const todayLine = p => !p.begun ? `Od ${day3(db.plan.from)} potřebuješ ${nf1.format(p.need)} km denně` : p.now >= p.need ? `Dnešních ${nf1.format(p.need)} km máš splněno` : `Dnes potřebuješ ${nf1.format(p.need)} km, máš ${nf1.format(p.now)} km`;
 function planCard() {
   const p = planState();
   if (!p) return `<div class="card"><div class="row"><b>Termín dokončení</b><button class="link" id="planEdit">Nastavit</button></div></div>`;
-  const head = `<div class="card"><div class="row"><b>Cíl: Praha ${day3(p.to)}</b><button class="link" id="planEdit">Upravit</button></div>`;
+  const head = `<div class="card"><div class="row"><b>Cíl: Hradec Králové ${day3(p.to)}</b><button class="link" id="planEdit">Upravit</button></div>`;
   if (p.end) return head + `<p class="muted">Celou cestu jsi dokončil ${p.end}. Gratulace!</p></div>`;
   const state = !p.need ? 'Termín už uplynul. Můžeš si nastavit nový.' : Math.abs(p.diff) < .5 || !p.started ? (p.started ? 'Jdeš přesně podle plánu.' : '') : p.diff > 0 ? `Jsi napřed o ${nf0.format(p.diff)} km.` : `Jsi pozadu o ${nf0.format(-p.diff)} km.`;
   return head + `<div class="pgrid"><div><small>Zbývá</small><b class="num">${nf0.format(Math.ceil(p.left))} km</b></div><div><small>Do termínu</small><b class="num">${p.days >= 0 ? dnu(p.days) : '–'}</b></div><div><small>Denně</small><b class="num">${p.need ? nf1.format(p.need) + ' km' : '–'}</b></div></div>
@@ -180,13 +176,18 @@ function planCard() {
 }
 function planDialog() {
   const on = !!db.plan.to;
-  openDlg(`<h2>Termín dokončení cesty</h2><p class="muted">Den, kdy chceš být zpátky v Praze. Denní cíl se přepočítá sám.</p><div class="field"><label for="p-to">Datum</label><input type="date" id="p-to" min="${addDays(today(), 1)}" max="2099-12-31" value="${db.plan.to || '2032-02-23'}"></div><div class="hint" id="ph"></div>${on ? '<button class="link danger" id="planOff" style="margin-top:10px">Vypnout odpočet</button>' : ''}<div class="row" style="margin-top:14px"><button class="btn2" data-close>Zrušit</button><button class="btn" id="planSave">Uložit</button></div>`);
+  openDlg(`<h2>Termín dokončení cesty</h2><p class="muted">Den, kdy chceš být zpátky v Hradci Králové. Denní cíl se přepočítá sám.</p><div class="field"><label for="p-to">Datum</label><input type="date" id="p-to" min="${addDays(today(), 1)}" max="2099-12-31" value="${db.plan.to || '2032-02-23'}"></div><div class="hint" id="ph"></div>${on ? '<button class="link danger" id="planOff" style="margin-top:10px">Vypnout odpočet</button>' : ''}<div class="row" style="margin-top:14px"><button class="btn2" data-close>Zrušit</button><button class="btn" id="planSave">Uložit</button></div>`);
 }
 function savePlan(to) {
   if (to !== null && (!isDate(to) || to <= today() || to > '2099-12-31')) { $('#ph').className = 'hint err'; $('#ph').textContent = 'Vyber datum v budoucnosti.'; return; }
   db.plan.to = to || ''; save(); $('#dlg').close(); render(); toast(to ? `Termín ${day3(to)} uložen` : 'Odpočet vypnutý');
 }
 
+// Přehled úseků trasy: kolik z každého je hotovo.
+function sections(pos) {
+  const out = []; STOPS.forEach((x, i) => { const l = out.at(-1); if (!l || l.n !== x[4]) out.push({ n: x[4], a: AT[i] - x[3], b: AT[i] }); else l.b = AT[i]; });
+  return `<div class="card scroll"><h2>Úseky trasy</h2><table><thead><tr><th>Úsek</th><th>Délka</th><th>Hotovo</th></tr></thead><tbody>${out.map(u => { const p = Math.max(0, Math.min(1, (pos - u.a) / (u.b - u.a))); return `<tr><td>${u.n}</td><td>${nf0.format(u.b - u.a)} km</td><td>${p >= 1 ? '✓' : p > 0 ? nf0.format(Math.floor(p * 100)) + ' %' : '–'}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
 function tripView() {
   const y = today().slice(0, 4), rows = timeline().filter(([k]) => ui.trip === 'all' || k.slice(0, 4) === y);
   let km = 0; const reached = [];
@@ -201,8 +202,9 @@ function tripView() {
   return `<div class="seg" role="group" aria-label="Od kdy počítat">${[['all', 'Od začátku'], ['year', 'Letos']].map(([k, n]) => `<button data-trip="${k}" aria-pressed="${ui.trip === k}">${n}</button>`).join('')}</div>
   <div class="globe"><div class="ball"><svg viewBox="0 0 320 320" role="img" aria-label="Zeměkoule s tvojí cestou, otáčí se prstem">${globe(km)}</svg><div class="spin"></div><button class="icon" id="home" aria-label="Zpět na moji polohu" hidden><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button></div><div class="city" aria-live="polite"><span>Klepni na město a uvidíš podrobnosti. Dvěma prsty přiblížíš.</span></div><div class="gl"><div><span>Ušel a ujel jsi</span><b class="num">${nf0.format(km)} km</b></div><div><span>Další: ${STOPS[next][0]}</span><b class="num">${nf0.format(Math.ceil(left))} km</b></div></div></div>
   ${planCard()}<div class="card"><div class="row"><b>Cesta kolem světa${loops ? `, ${loops + 1}. kolo` : ''}</b><span class="num">${nf1.format(pos / LOOP * 100)} %</span></div><div class="prog"><i style="width:${pos / LOOP * 100}%;background:var(--s)"></i></div>
-  <div class="muted">${nf0.format(LOOP)} km z Prahy do Prahy, města jsou spojená vzdušnou čarou a asi polovina vede přes moře. Počítá se chůze i kolo.${pace > .5 ? ` Tempem posledních 30 dní budeš v dalším městě asi za ${dnu(Math.ceil(left / pace))}.` : ''}</div></div>
-  ${reached.length ? `<div class="card scroll"><h2>Navštívená města</h2><table><thead><tr><th>Město</th><th>Km</th><th>Kdy</th></tr></thead><tbody>${reached.reverse().map(r => `<tr><td>${r.name}</td><td>${nf0.format(r.at)}</td><td>${r.on}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  <div class="muted">${nf0.format(LOOP)} km po souši z Hradce Králové zpět do Hradce Králové. Moře se překonává lodí (tečkovaně) a do kilometrů se nepočítá.${pace > .5 ? ` Tempem posledních 30 dní budeš v dalším místě asi za ${dnu(Math.ceil(left / pace))}.` : ''}</div></div>
+  ${sections(pos)}
+  ${reached.length ? `<div class="card scroll"><h2>Navštívená místa</h2><table><thead><tr><th>Místo</th><th>Km</th><th>Kdy</th></tr></thead><tbody>${reached.reverse().slice(0, ui.allStops ? undefined : 8).map(r => `<tr><td>${r.name}</td><td>${nf0.format(r.at)}</td><td>${r.on}</td></tr>`).join('')}</tbody></table>${reached.length > 8 ? `<button class="btn2 wide2" id="allStops">${ui.allStops ? 'Zobrazit méně' : `Zobrazit všech ${reached.length}`}</button>` : ''}</div>` : ''}`;
 }
 
 const BADGES = [

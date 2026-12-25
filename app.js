@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.9';
+const VERSION = '2.0';
 
 /* ---------- Pomocné funkce: data a čísla ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -772,6 +772,7 @@ document.addEventListener('click', async e => {
   else if (d.trip) { ui.trip = d.trip; render(); }
   else if (b.id === 'planBar') { ui.s = 'trip'; go('stats'); }
   else if (b.id === 'planEdit') planDialog();
+  else if (b.id === 'allStops') { ui.allStops = !ui.allStops; render(); }
   else if (b.id === 'planSave') savePlan($('#p-to').value);
   else if (b.id === 'planOff') savePlan(null);
   else if (d.yg) yearGoalDialog(+d.yg);
