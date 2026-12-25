@@ -22,7 +22,7 @@
 @media (prefers-color-scheme:dark){:root{
   --bg:#101418;--card:#1a1f24;--ink:#eef2f5;--ink2:#a3afba;--line:#2d353d;--field:#232a31;
   --s:#f0386b;--w:#7fae10;--b:#22a5dc;--ok:#5fc983;--bad:#ff8a80;--btn:#2a6cc0}}
-*{box-sizing:border-box}
+*{box-sizing:border-box;touch-action:manipulation} /* bez přiblížení dvojitým klepnutím */
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   padding-bottom:calc(84px + env(safe-area-inset-bottom))}
