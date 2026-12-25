@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.0';
+const VERSION = '1.1';
 
 /* ---------- Pomocné funkce: data a čísla ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -44,7 +44,8 @@ function parseNum(t, isInt) {
 
 /* ---------- Úložiště ----------
    Den i měsíční souhrn: { s: kroky, w: km pěšky, b: km kolo, e: 's' | 'w' }
-   e = která hodnota je jen přepočtená (ne zapsaná). */
+   e = která hodnota je jen přepočtená (ne zapsaná).
+   z = které hodnoty přišly ze zkratky, např. 'sw'. Jen ty smí další načtení aktualizovat. */
 const STORE = 'denik-chuze';
 const LIMIT = { s: 200000, w: 300, b: 1000 };
 const DEFAULTS = { step: 77.5, goals: { s: 10000, w: 7, b: 10 } }; // cíl 0 = kroužek vypnutý
@@ -56,6 +57,7 @@ function cleanRec(r, scale = 1) {
   if (!r || typeof r !== 'object') return null;
   for (const f of ['s', 'w', 'b']) if (typeof r[f] === 'number' && r[f] >= 0 && r[f] <= LIMIT[f] * scale) o[f] = r[f];
   if ((r.e === 's' || r.e === 'w') && o.s != null && o.w != null) o.e = r.e;
+  if (typeof r.z === 'string') { const z = [...'swb'].filter(f => r.z.includes(f) && o[f] != null && o.e !== f).join(''); if (z) o.z = z; }
   return o.s == null && o.w == null && o.b == null ? null : o;
 }
 function sanitize(x) {
@@ -88,8 +90,10 @@ function derive(r) {
   else if (r.w != null && (r.s == null || r.e === 's')) { r.s = kmToSteps(r.w); r.e = 's'; }
   return r;
 }
+function unmark(r, f) { if (r.z) { r.z = r.z.replace(f, ''); if (!r.z) delete r.z; } }
 function setField(coll, k, f, v) {
   const r = { ...(coll[k] || {}) };
+  unmark(r, f);
   if (r.e === f) delete r.e;
   if (v == null) delete r[f]; else r[f] = v;
   if (f !== 'b') derive(r);
@@ -241,7 +245,7 @@ const VIEWS = {
     const strip = DOW.map((d, i) => { const x = addDays(mon, i), s = db.days[x]?.s || 0; return `<button data-day="${x}" ${x === k ? 'aria-current="date"' : ''} ${x > today() ? 'disabled' : ''} aria-label="${fmtDate(x, { weekday: 'long', day: 'numeric', month: 'long' })}, ${nf0.format(s)} kroků"><span>${d}</span><span class="mini">${rings(db.days[x], 13)}</span><span>${+x.slice(8)}</span></button>`; }).join('');
     const field = (f, name, unit) => `<div class="field"><label for="f-${f}"><i class="dot ${f}"></i>${name}</label><div class="in"><input class="val num ${unit ? 'km' : ''}" id="f-${f}" data-f="${f}" inputmode="${unit ? 'decimal' : 'numeric'}" autocomplete="off" placeholder="0">${unit ? '<em>km</em>' : ''}</div><div class="hint" id="h-${f}"></div></div>`;
     $('#view').innerHTML = periodBar(rel, fmtDate(k, { day: 'numeric', month: 'long', year: 'numeric' }), k < today(), true)
-      + `<div class="strip">${strip}</div><div id="hero">${hero(r, true)}</div><div class="card">${field('s', 'Kroky')}${field('w', 'Pěšky', 1)}${field('b', 'Na kole', 1)}</div><div id="under"></div>`;
+      + `<div class="strip">${strip}</div><div id="hero">${hero(r, true)}</div><button class="btn2 wide" id="paste">Vložit ze Zdraví</button><div class="card">${field('s', 'Kroky')}${field('w', 'Pěšky', 1)}${field('b', 'Na kole', 1)}</div><div id="under"></div>`;
     fillDay(r); underDay();
   },
   week() {
@@ -301,7 +305,7 @@ function fillDay(r, skip) {
     if (f !== skip) { i.value = editFmt(f, r[f]); i.classList.remove('err'); }
     i.classList.toggle('est', est);
     const h = $('#h-' + f);
-    if (f !== skip || !h.classList.contains('err')) { h.className = 'hint'; h.textContent = est ? `Přepočteno z ${f === 's' ? 'kilometrů' : 'kroků'}. Přesnou hodnotu můžeš přepsat.` : ''; }
+    if (f !== skip || !h.classList.contains('err')) { h.className = 'hint'; h.textContent = est ? `Přepočteno z ${f === 's' ? 'kilometrů' : 'kroků'}. Přesnou hodnotu můžeš přepsat.` : r.z?.includes(f) ? 'Načteno ze Zdraví.' : ''; }
   }
 }
 function underDay() {
@@ -361,6 +365,8 @@ function settingsDialog() {
   ${c && c.cm !== db.set.step ? `<button class="link" id="calib" data-cm="${c.cm}">Použít ${nf1.format(c.cm)} cm podle tvých dat (${nf0.format(c.n)} dní)</button>` : ''}
   <h3>Denní cíle pro kroužky</h3>
   ${['s', 'w', 'b'].map(f => `<div class="field"><label for="g-${f}"><i class="dot ${f}"></i>${METRICS[f].name}</label><div class="in"><input class="val num ${f === 's' ? '' : 'km'}" id="g-${f}" data-goal="${f}" inputmode="${f === 's' ? 'numeric' : 'decimal'}" value="${editFmt(f, db.set.goals[f])}">${f === 's' ? '' : '<em>km</em>'}</div><div class="hint" id="gh-${f}"></div></div>`).join('')}<p class="muted">Nula kroužek vypne.</p>
+  <h3>Zkratka ze Zdraví</h3><p class="muted">Zkratka v iPhonu zkopíruje kroky a km, ty je tady jedním klepnutím vložíš. Ruční zápisy zůstanou.</p>
+  <div class="stack"><button class="btn2" id="scHelp">Jak zkratku vytvořit</button><button class="btn2" id="pasteOver">Vložit a přepsat i ruční zápisy</button></div>
   <h3>Načíst data</h3><p class="muted">Před uložením uvidíš, co se v souboru našlo.</p>
   <div class="stack"><button class="btn2" data-pick="health">Apple Zdraví (export.zip)</button><button class="btn2" data-pick="maps">Google Mapy (Timeline JSON)</button><button class="btn2" data-pick="csv">Tabulka CSV</button></div>
   <h3>Záloha</h3><p class="muted">Data jsou jen v tomto telefonu, zapsáno ${nf0.format(nd)} dní. Poslední záloha: ${db.backup ? fmtDate(db.backup, { day: 'numeric', month: 'numeric', year: 'numeric' }) : 'zatím žádná'}.</p>
@@ -517,6 +523,80 @@ async function zipEntry(file) {
   if (typeof DecompressionStream === 'undefined') throw Error('Tento prohlížeč neumí ZIP rozbalit. Rozbal ho v aplikaci Soubory a vyber export.xml.');
   return { stream: raw.pipeThrough(new DecompressionStream('deflate-raw')), size: best.us };
 }
+
+/* ---------- Zkratka ze Zdraví ----------
+   Zkratka dá do schránky řádky „kroky;2027-01-03;8543“, „pesky;…;6.21“, „kolo;…;12.4“. */
+function parseShortcut(text) {
+  const days = {}; let lines = 0, bad = 0;
+  for (const line of String(text).split(/[\r\n\u2028]+/)) {
+    const c = line.split(';').map(x => x.trim());
+    const f = { kroky: 's', pesky: 'w', pěšky: 'w', kolo: 'b' }[c[0].toLowerCase()];
+    if (!f) continue;
+    lines++;
+    let k = c[1]?.match(/^\d{4}-\d\d-\d\d/)?.[0]; const cz = c[1]?.match(/^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})/);
+    if (!k && cz) k = `${cz[3]}-${pad(cz[2])}-${pad(cz[1])}`;
+    const n = (c[2] || '').replace(/[\s\u00a0\u202f]/g, '').match(/^(\d+(?:[.,]\d+)?)([a-z]*)/i);
+    if (!k || !isDate(k) || k > today() || !n) { bad++; continue; }
+    let v = parseFloat(n[1].replace(',', '.'));
+    if (f === 's') v = Math.round(v); else v = round2(v * (n[2] === 'mi' ? 1.609344 : n[2] === 'm' ? .001 : 1));
+    if (v > LIMIT[f]) { bad++; continue; }
+    if (v > 0) { const d = days[k] ||= {}; d[f] = Math.max(d[f] || 0, v); }
+  }
+  // Rozsah „posledních N dní“ začíná uprostřed dne, nejstarší den proto nemusí být celý.
+  const ks = Object.keys(days).sort();
+  if (ks.length > 2) delete days[ks[0]];
+  return { days, lines, bad };
+}
+function applyShortcut(days, over) {
+  let n = 0, kept = 0;
+  for (const [k, d] of Object.entries(days)) {
+    const x = { ...(db.days[k] || {}) }; let ch = false;
+    for (const f of ['s', 'w', 'b']) {
+      if (d[f] == null) continue;
+      const own = x[f] != null && x.e !== f && !x.z?.includes(f);
+      if (own && !over) { if (x[f] !== d[f]) kept++; continue; }
+      if (x[f] !== d[f] || x.e === f || own) ch = true;
+      if (x.e === f) delete x.e;
+      x[f] = d[f]; if (!x.z?.includes(f)) x.z = (x.z || '') + f;
+    }
+    if (ch) { db.days[k] = derive(x); n++; }
+  }
+  return { n, kept };
+}
+const dnu = n => `${nf0.format(n)} ${n === 1 ? 'den' : n > 1 && n < 5 ? 'dny' : 'dní'}`;
+function useShortcut(text, over) {
+  const { days, lines, bad } = parseShortcut(text), cnt = Object.keys(days).length;
+  if (!cnt) return pasteDialog(over, !text.trim() ? 'Schránka je prázdná. Spusť nejdřív zkratku.'
+    : !lines ? 'Ve schránce nejsou data ze zkratky. Spusť zkratku a zkus to znovu.'
+      : bad ? 'Data ze zkratky nejdou přečíst. Zkontroluj, že je datum ve formátu yyyy-MM-dd a za ním hodnota.' : 'Zkratka nenašla ve Zdraví žádné hodnoty.');
+  const old = structuredClone(db), { n, kept } = applyShortcut(days, over);
+  if (!save()) { db = old; return; }
+  if (dlg.open) dlg.close();
+  go('day', today());
+  toast((n ? `Ze Zdraví: ${dnu(n)}` : 'Vše už je aktuální') + (kept ? `, ruční zápisy zůstaly (${kept})` : ''), n ? () => { db = old; save(); render(); } : null);
+}
+function pasteDialog(over, msg) {
+  openDlg(`<h2>Vložit ze Zdraví</h2><p id="pMsg"></p><textarea id="pText" rows="5" aria-label="Text ze zkratky" placeholder="Sem můžeš text ze zkratky vložit ručně"></textarea>
+  <div class="row" style="margin:12px 0"><button class="btn2" data-close>Zavřít</button><button class="btn" id="pUse" data-over="${over ? 1 : ''}">Použít text</button></div><button class="link" id="scHelp">Jak zkratku vytvořit</button>`);
+  $('#pMsg').textContent = msg;
+}
+async function pasteFromClipboard(over) {
+  let text;
+  try { text = await navigator.clipboard.readText(); }
+  catch { return pasteDialog(over, 'Schránku se nepodařilo přečíst. Klepni znovu a potvrď Vložit, nebo text vlož sem.'); }
+  useShortcut(text, over);
+}
+const APP_LINK = 'webapp://' + location.host + location.pathname.replace(/index\.html$/, '');
+function shortcutHelp() {
+  const copy = t => `<button class="btn2 copy" data-copy="${t}">${t}<span>Kopírovat</span></button>`;
+  openDlg(`<h2>Zkratka ze Zdraví</h2><p class="muted">Vytvoříš ji jednou v aplikaci Zkratky. Názvy akcí se mohou podle verze iOS mírně lišit.</p>
+  <ol class="steps"><li>Přidej akci pro hledání vzorků zdravotních dat (anglicky Find Health Samples). Typ <b>Kroky</b>, počáteční datum <b>v posledních 14 dnech</b>, seskupit podle <b>dne</b>.</li>
+  <li>Přidej <b>Opakovat s každou položkou</b>. Dovnitř dej akci <b>Text</b>:${copy('kroky;')}Za středník vlož <b>Položka opakování</b>, zvol Počáteční datum s vlastním formátem:${copy('yyyy-MM-dd')}Pak středník a znovu <b>Položka opakování</b>, tentokrát Hodnota.</li>
+  <li>Celé zopakuj pro vzdálenost chůze a běhu:${copy('pesky;')}a pro vzdálenost jízdy na kole:${copy('kolo;')}</li>
+  <li>Na konec přidej <b>Text</b> se všemi třemi <b>Výsledky opakování</b>, každý na vlastní řádek, a akci <b>Kopírovat do schránky</b>.</li>
+  <li>Přidej <b>Otevřít URL</b> s adresou:${copy(APP_LINK)}</li>
+  <li>Zkratku spusť, povol čtení Zdraví a v deníku klepni na <b>Vložit ze Zdraví</b>.</li></ol><button class="btn2 wide" data-close>Zavřít</button>`);
+}
 let pending = null;
 function importPreview(res) {
   pending = res;
@@ -536,7 +616,7 @@ function applyImport(res, fields, over) {
   let n = 0;
   for (const [src, dst, sc] of [[res.days, db.days, 1], [res.months, db.months, 31]]) for (const [k, r] of Object.entries(src)) {
     const x = { ...(dst[k] || {}) }; let ch = false;
-    for (const f of fields) if (r[f] != null && r[f] <= LIMIT[f] * sc && r.e !== f && (over || x[f] == null || x.e === f)) { if (x[f] !== r[f] || x.e === f) ch = true; if (x.e === f) delete x.e; x[f] = r[f]; }
+    for (const f of fields) if (r[f] != null && r[f] <= LIMIT[f] * sc && r.e !== f && (over || x[f] == null || x.e === f)) { if (x[f] !== r[f] || x.e === f) ch = true; if (x.e === f) delete x.e; unmark(x, f); x[f] = r[f]; }
     if (ch) { dst[k] = derive(x); n++; }
   }
   return n;
@@ -599,6 +679,10 @@ document.addEventListener('click', async e => {
   else if (d.ym2) saveMonth(d.ym2);
   else if ('close' in d) dlg.close();
   else if (d.pick) { const f = $('#file'); f.dataset.kind = d.pick; f.accept = { health: '.zip,.xml,application/zip,text/xml', maps: '.json,application/json', csv: '.csv,.txt,text/csv,text/plain', json: '.json,application/json' }[d.pick]; f.click(); }
+  else if (b.id === 'paste' || b.id === 'pasteOver') pasteFromClipboard(b.id === 'pasteOver');
+  else if (b.id === 'pUse') useShortcut($('#pText').value, !!d.over);
+  else if (b.id === 'scHelp') shortcutHelp();
+  else if (d.copy) navigator.clipboard.writeText(d.copy).then(() => { $('span', b).textContent = 'Zkopírováno'; }, () => { $('span', b).textContent = 'Nejde zkopírovat'; });
   else if (b.id === 'openSet') settingsDialog();
   else if (b.id === 'calib') { changeStep(+d.cm); settingsDialog(); toast('Délka kroku uložena'); }
   else if (b.id === 'delDay') { const k = ui.date, old = db.days[k]; delete db.days[k]; save(); render(); toast('Zápis dne smazán', () => { db.days[k] = old; save(); render(); }); }
