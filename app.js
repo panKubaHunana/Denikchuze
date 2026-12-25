@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.6';
+const VERSION = '1.7';
 
 /* ---------- Pomocné funkce: data a čísla ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -361,7 +361,7 @@ const VIEWS = {
   },
   stats() {
     const top = `<div class="seg top" role="group" aria-label="Část statistik">${[['num', 'Čísla'], ['trip', 'Cesta'], ['badge', 'Odznaky']].map(([k, n]) => `<button data-s="${k}" aria-pressed="${ui.s === k}">${n}</button>`).join('')}</div>`;
-    if (ui.s !== 'num') { $('#view').innerHTML = top + (ui.s === 'trip' ? tripView() : badgesView()); return; }
+    if (ui.s !== 'num') { $('#view').innerHTML = top + (ui.s === 'trip' ? tripView() : badgesView()); if (ui.s === 'trip') globeControl(ui.km); return; }
     const ys = years(), sums = Object.fromEntries(ys.map(y => [y, sumYear(y)])), asc = [...ys].reverse(), show4 = ys.slice(0, 4).reverse();
     const all = Object.entries(db.days).sort(([a], [b]) => a < b ? -1 : 1);
     const best = f => all.reduce((x, [k, r]) => r[f] > (x?.v || 0) ? { k, v: r[f] } : x, null);

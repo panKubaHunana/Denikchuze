@@ -28,28 +28,91 @@ function timeline() {
 }
 const when = (k, isMonth) => isMonth ? `${+k.slice(5, 7)}/${k.slice(0, 4)}` : fmtDate(k, { day: 'numeric', month: 'numeric', year: 'numeric' });
 
-function globe(km) {
+const LANDV = LAND.map(ring => { const o = []; for (let i = 0; i < ring.length; i += 2) o.push(vec(ring[i + 1] / 10, ring[i] / 10)); return o; });
+// Pevniny oříznuté obzorem. Kde pobřeží zmizí za okraj, pokračuje se po okraji po směru hodin k nejbližšímu místu,
+// kde se nějaké pobřeží zase vynoří (obrysy jsou vedené tak, že pevnina je vpravo).
+function clipLand(proj, xy) {
+  let out = ''; const runs = [];
+  const edge = (a, b) => { const t = a[2] / (a[2] - b[2]), x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t, l = Math.hypot(x, y) || 1; return [x / l, y / l, 0]; };
+  for (const ring of LANDV) {
+    const p = ring.map(proj), n = p.length, vis = p.map(q => q[2] > 0);
+    if (vis.every(Boolean)) { out += 'M' + p.map(xy).join('L') + 'Z'; continue; }
+    for (let i = 0; i < n; i++) {
+      if (!vis[i] || vis[(i + n - 1) % n]) continue; // začátek viditelného úseku
+      const run = [edge(p[(i + n - 1) % n], p[i])]; let k = i;
+      while (vis[k]) { run.push(p[k]); k = (k + 1) % n; }
+      run.push(edge(p[(k + n - 1) % n], p[k])); runs.push(run);
+    }
+  }
+  const TAU = Math.PI * 2, ang = q => Math.atan2(q[1], q[0]), start = runs.map(r => ang(r[0])), used = runs.map(() => false);
+  for (let i = 0; i < runs.length; i++) {
+    if (used[i]) continue;
+    const pts = []; let c = i;
+    do {
+      used[c] = true; pts.push(...runs[c]);
+      const a = ang(runs[c].at(-1)); let best = -1, gap = Infinity;
+      start.forEach((b, k) => { const g = ((a - b) % TAU + TAU) % TAU; if (g < gap && (!used[k] || k === i)) { gap = g; best = k; } });
+      for (let g = .07; g < gap; g += .07) pts.push([Math.cos(a - g), Math.sin(a - g), 0]);
+      c = best;
+    } while (c !== i);
+    out += 'M' + pts.map(xy).join('L') + 'Z';
+  }
+  return out;
+}
+// Kde na trase jsi: bod na kouli a střed výchozího pohledu.
+function spot(km) {
   const pos = km % LOOP; let leg = AT.findIndex((a, i) => i && pos < a) - 1; if (leg < 0) leg = LEGS.length - 1;
   const here = between(SV[leg], SV[leg + 1], (pos - AT[leg]) / LEGS[leg]);
-  const lat0 = Math.asin(here[2]) - 6 * RAD, lon0 = Math.atan2(here[1], here[0]), R = 150, C = 160;
+  return { pos, here, lat: Math.asin(here[2]) - 6 * RAD, lon: Math.atan2(here[1], here[0]) };
+}
+// Obsah zeměkoule při pohledu na daný střed (šířka a délka v radiánech).
+function globe(km, lat0 = spot(km).lat, lon0 = spot(km).lon) {
+  const { pos, here } = spot(km), R = 150, C = 160;
   const sl = Math.sin(lat0), cl = Math.cos(lat0), so = Math.sin(lon0), co = Math.cos(lon0);
   const proj = v => { const a = v[0] * co + v[1] * so; return [-v[0] * so + v[1] * co, cl * v[2] - sl * a, sl * v[2] + cl * a]; };
   const xy = p => `${(C + p[0] * R).toFixed(1)},${(C - p[1] * R).toFixed(1)}`;
-  let land = '';
-  for (const ring of LAND) {
-    let seen = false; const pts = [];
-    for (let i = 0; i < ring.length; i += 2) {
-      const p = proj(vec(ring[i + 1] / 10, ring[i] / 10));
-      if (p[2] > 0) seen = true; else { const l = Math.hypot(p[0], p[1]) || 1; p[0] /= l; p[1] /= l; } // odvrácená strana se přitiskne k obrysu
-      pts.push(xy(p));
-    }
-    if (seen) land += 'M' + pts.join('L') + 'Z';
-  }
+  const land = clipLand(proj, xy);
   const line = (from, to) => { let d = '', pen = false; for (let i = 0; i < LEGS.length; i++) { const a = Math.max(from, AT[i]), b = Math.min(to, AT[i + 1]); if (b <= a) continue; const n = Math.max(2, Math.ceil((b - a) / 150)); for (let j = 0; j <= n; j++) { const p = proj(between(SV[i], SV[i + 1], (a + (b - a) * j / n - AT[i]) / LEGS[i])); if (p[2] <= 0) { pen = false; continue; } d += (pen ? 'L' : 'M') + xy(p); pen = true; } } return d; };
   const dots = STOPS.slice(0, -1).map((s, i) => { const p = proj(SV[i]); return p[2] > .05 ? `<circle cx="${C + p[0] * R}" cy="${C - p[1] * R}" r="4" fill="${AT[i] <= pos ? 'var(--s)' : '#fff'}" stroke="#0b1a2c" stroke-width="1.5"/>` : ''; }).join('');
   const h = proj(here), x = C + h[0] * R, y = C - h[1] * R;
-  const pin = `<g transform="translate(${x} ${y})"><path d="M0,0L-14.5,-21A18,18 0 1 1 14.5,-21Z" fill="#07090b" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><g fill="none" stroke-width="4"><circle cy="-32" r="13" stroke="var(--s)"/><circle cy="-32" r="8" stroke="var(--w)"/><circle cy="-32" r="3" stroke="var(--b)"/></g></g>`;
-  return `<svg viewBox="0 0 320 320" role="img" aria-label="Zeměkoule s tvojí cestou"><circle cx="${C}" cy="${C}" r="${R}" fill="#1b6fbd"/><path d="${land}" fill="#eef4f9"/><path d="${line(pos, LOOP)}" fill="none" stroke="#0b1a2c" stroke-width="1.6" stroke-dasharray="4 4" opacity=".55"/><path d="${line(0, pos)}" fill="none" stroke="var(--s)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>${dots}${pin}</svg>`;
+  const pin = h[2] < 0 ? '' : `<g transform="translate(${x} ${y})"><path d="M0,0L-14.5,-21A18,18 0 1 1 14.5,-21Z" fill="#07090b" stroke="#fff" stroke-width="3" stroke-linejoin="round"/><g fill="none" stroke-width="4"><circle cy="-32" r="13" stroke="var(--s)"/><circle cy="-32" r="8" stroke="var(--w)"/><circle cy="-32" r="3" stroke="var(--b)"/></g></g>`;
+  return `<circle cx="${C}" cy="${C}" r="${R}" fill="#1b6fbd"/><path d="${land}" fill="#eef4f9"/><path d="${line(pos, LOOP)}" fill="none" stroke="#0b1a2c" stroke-width="1.6" stroke-dasharray="4 4" opacity=".55"/><path d="${line(0, pos)}" fill="none" stroke="var(--s)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>${dots}${pin}`;
+}
+
+/* Otáčení prstem: průhledný kruh nad zeměkoulí chytá tah, okolí dál posouvá stránku. */
+function globeControl(km) {
+  const svg = $('.globe svg'), pad2 = $('.spin'), back = $('#home'), home = spot(km);
+  let lat = home.lat, lon = home.lon, vx = 0, vy = 0, last = null, raf = 0;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const draw = () => { svg.innerHTML = globe(km, lat, lon); };
+  const turn = (dx, dy) => {
+    const r = pad2.clientWidth / 2;
+    lon -= dx / r; lat = Math.max(-1.45, Math.min(1.45, lat + dy / r));
+    lon = Math.atan2(Math.sin(lon), Math.cos(lon)); back.hidden = false;
+  };
+  const loop = f => { cancelAnimationFrame(raf); const run = t => { if (!svg.isConnected) return; if (f(t)) raf = requestAnimationFrame(run); }; raf = requestAnimationFrame(run); };
+  let due = false; const soon = () => { if (due) return; due = true; requestAnimationFrame(() => { due = false; if (svg.isConnected) draw(); }); };
+  pad2.addEventListener('pointerdown', e => { if (last) return; cancelAnimationFrame(raf); pad2.setPointerCapture(e.pointerId); last = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }; vx = vy = 0; });
+  pad2.addEventListener('pointermove', e => {
+    if (e.pointerId !== last?.id) return;
+    const dx = e.clientX - last.x, dy = e.clientY - last.y, dt = Math.max(1, e.timeStamp - last.t);
+    if (!dx && !dy) return;
+    vx = vx * .6 + dx / dt * .4; vy = vy * .6 + dy / dt * .4;
+    last = { id: last.id, x: e.clientX, y: e.clientY, t: e.timeStamp }; turn(dx, dy); soon();
+  });
+  const end = e => {
+    if (e.pointerId !== last?.id) return;
+    const idle = e.timeStamp - last.t > 80; last = null;
+    if (idle || calm || Math.hypot(vx, vy) < .05) return;
+    let t0 = performance.now(); // dojezd
+    loop(t => { const dt = Math.min(40, Math.max(0, t - t0)); t0 = t; turn(vx * dt, vy * dt); const k = Math.exp(-dt / 320); vx *= k; vy *= k; draw(); return Math.hypot(vx, vy) > .015; });
+  };
+  pad2.addEventListener('pointerup', end); pad2.addEventListener('pointercancel', end);
+  pad2.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+  back.addEventListener('click', () => {
+    const a = lat, b = lon, d = Math.atan2(Math.sin(home.lon - b), Math.cos(home.lon - b)), t0 = performance.now(); back.hidden = true;
+    loop(t => { const p = calm ? 1 : Math.min(1, Math.max(0, (t - t0) / 500)), q = 1 - (1 - p) ** 3; lat = a + (home.lat - a) * q; lon = b + d * q; if (p === 1) ({ lat, lon } = home); draw(); return p < 1; });
+  });
 }
 
 function tripView() {
@@ -62,8 +125,9 @@ function tripView() {
   const pos = km % LOOP, next = AT.findIndex(a => a > pos + 1e-6), left = AT[next] - pos;
   const from = addDays(today(), -30), last = rows.filter(([k, , mon]) => !mon && k >= from), pace = last.reduce((a, [, r]) => a + (r.w || 0) + (r.b || 0), 0) / 30;
   const loops = Math.floor(km / LOOP);
+  ui.km = km;
   return `<div class="seg" role="group" aria-label="Od kdy počítat">${[['all', 'Od začátku'], ['year', 'Letos']].map(([k, n]) => `<button data-trip="${k}" aria-pressed="${ui.trip === k}">${n}</button>`).join('')}</div>
-  <div class="globe">${globe(km)}<div class="gl"><div><span>Ušel a ujel jsi</span><b class="num">${nf0.format(km)} km</b></div><div><span>Další: ${STOPS[next][0]}</span><b class="num">${nf0.format(Math.ceil(left))} km</b></div></div></div>
+  <div class="globe"><div class="ball"><svg viewBox="0 0 320 320" role="img" aria-label="Zeměkoule s tvojí cestou, otáčí se prstem">${globe(km)}</svg><div class="spin"></div><button class="icon" id="home" aria-label="Zpět na moji polohu" hidden><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button></div><div class="gl"><div><span>Ušel a ujel jsi</span><b class="num">${nf0.format(km)} km</b></div><div><span>Další: ${STOPS[next][0]}</span><b class="num">${nf0.format(Math.ceil(left))} km</b></div></div></div>
   <div class="card"><div class="row"><b>Cesta kolem světa${loops ? `, ${loops + 1}. kolo` : ''}</b><span class="num">${nf1.format(pos / LOOP * 100)} %</span></div><div class="prog"><i style="width:${pos / LOOP * 100}%;background:var(--s)"></i></div>
   <div class="muted">${nf0.format(LOOP)} km z Prahy do Prahy, města jsou spojená vzdušnou čarou. Počítá se chůze i kolo.${pace > .5 ? ` Tempem posledních 30 dní budeš v dalším městě asi za ${dnu(Math.ceil(left / pace))}.` : ''}</div></div>
   ${reached.length ? `<div class="card scroll"><h2>Navštívená města</h2><table><thead><tr><th>Město</th><th>Km</th><th>Kdy</th></tr></thead><tbody>${reached.reverse().map(r => `<tr><td>${r.name}</td><td>${nf0.format(r.at)}</td><td>${r.on}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
