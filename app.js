@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.4';
+const VERSION = '1.5';
 
 /* ---------- Pomocné funkce: data a čísla ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -701,6 +701,43 @@ document.addEventListener('click', async e => {
   }
   else if (b.id === 'csvOut') shareFile(`slapeto-${today()}.csv`, csvText(), 'text/csv');
 });
+/* Přejetí prstem do strany: doleva = další období, doprava = předchozí. */
+{
+  const view = $('#view'); let t0 = null;
+  const reset = () => { t0 = null; view.style.transform = ''; };
+  view.addEventListener('touchstart', e => {
+    if (t0) reset();
+    if (e.touches.length > 1 || !$('[data-go]') || (window.visualViewport?.scale || 1) > 1.05) return;
+    if (e.target.closest('.chart, input')) return; // graf má vlastní tažení prstem
+    const sc = e.target.closest('.scroll'); if (sc && sc.scrollWidth > sc.clientWidth + 1) return;
+    t0 = { x: e.touches[0].clientX, y: e.touches[0].clientY, at: e.timeStamp, dx: 0, lock: false };
+  }, { passive: true });
+  view.addEventListener('touchmove', e => {
+    if (!t0) return;
+    if (e.touches.length > 1) return reset();
+    const dx = e.touches[0].clientX - t0.x, dy = e.touches[0].clientY - t0.y;
+    if (!t0.lock) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) < Math.abs(dy) * 1.3) { t0 = null; return; } // svislý pohyb = posun stránky
+      t0.lock = true;
+    }
+    if (e.cancelable) e.preventDefault();
+    t0.dx = dx;
+    const stop = dx < 0 && $('[data-go="1"]').disabled; // do budoucnosti to jen zapruží
+    view.style.transform = `translateX(${stop ? dx / 5 : dx}px)`;
+  }, { passive: false });
+  view.addEventListener('touchend', e => {
+    if (!t0) return;
+    const { dx, lock, at } = t0, dir = dx < 0 ? 1 : -1, fast = Math.abs(dx) / Math.max(1, e.timeStamp - at) > .35;
+    const from = view.style.transform; reset();
+    if (!lock) return;
+    const go = (Math.abs(dx) > 70 || (fast && Math.abs(dx) > 30)) && !$(`[data-go="${dir}"]`).disabled;
+    if (go) { document.activeElement?.blur?.(); step(dir); }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    view.animate([{ transform: go ? `translateX(${dir * innerWidth * .6}px)` : from, opacity: go ? .2 : 1 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  });
+  view.addEventListener('touchcancel', reset);
+}
 dlg.addEventListener('close', () => render());
 let rw = innerWidth;
 addEventListener('resize', () => { if (innerWidth !== rw) { rw = innerWidth; if (!dlg.open && ui.tab !== 'day') render(); } });
