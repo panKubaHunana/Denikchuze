@@ -112,6 +112,28 @@ tr.sum td{font-weight:700}
 .btn{background:var(--btn);color:#fff;font-weight:650;border-radius:12px;padding:0 18px;min-height:48px}
 .btn:disabled{opacity:.5}
 .btn2{background:var(--field);border-radius:12px;padding:0 16px;font-weight:600;min-height:48px}
+.pill{margin-left:auto;margin-right:6px;background:var(--btn);color:#fff;border-radius:22px;padding:0 18px;font-weight:650}
+[hidden]{display:none!important}
+.wide2{width:100%}.card>.wide2{margin-top:6px}
+.prog{position:relative;height:10px;border-radius:5px;background:var(--line);margin:8px 0}.prog i{display:block;height:100%;border-radius:5px;background:var(--btn)}
+.prog em{position:absolute;top:-4px;width:2.5px;height:18px;margin-left:-1px;background:var(--ink);border-radius:2px}
+.yg{padding:12px 0 6px}.dot{display:inline-block}
+.cmp td:first-child .dot{margin-right:8px}.yg .dot{margin-right:4px}
+@media (max-width:360px){.cmp{font-size:13px;letter-spacing:-.02em}.cmp td,.cmp th{padding-left:2px;padding-right:2px}.cmp td:first-child .dot{width:8px;height:8px}.cmp th{font-size:12px}.cmp td:first-child .dot{margin-right:4px}}
+.cmp .up{color:var(--ok);font-weight:650}.cmp th,.cmp td{white-space:nowrap}.card>table+.muted{margin:10px 0 0}
+input.small{font-size:20px}
+.ymap svg{display:block;width:100%}.ymap text{fill:var(--ink2);font-size:11.5px}.ymap .hit{fill:transparent;cursor:pointer}.ymap .hit.sel{stroke:var(--ink);stroke-width:1.6}
+.ymap .none{fill:var(--ink2);opacity:.5}
+.ymap .l0{fill:var(--line)}.ymap .l1{fill:color-mix(in srgb,var(--c) 22%,var(--card))}.ymap .l2{fill:color-mix(in srgb,var(--c) 40%,var(--card))}.ymap .l3{fill:color-mix(in srgb,var(--c) 58%,var(--card))}.ymap .l4{fill:color-mix(in srgb,var(--c) 76%,var(--card))}.ymap .l5{fill:var(--c)}
+.pick{min-height:44px;display:flex;justify-content:space-between;align-items:center;gap:12px;margin:6px 0}
+.lg{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--ink2)}.lg span{display:flex;align-items:center;gap:3px}.lg i{width:11px;height:14px;border-radius:2px}.lg i:last-of-type{margin-right:4px}
+.lg .n{width:4px;height:4px;border-radius:50%;background:var(--ink2)}.lg .l1{background:color-mix(in srgb,var(--c) 22%,var(--card))}.lg .l2{background:color-mix(in srgb,var(--c) 40%,var(--card))}.lg .l3{background:color-mix(in srgb,var(--c) 58%,var(--card))}.lg .l4{background:color-mix(in srgb,var(--c) 76%,var(--card))}.lg .l5{background:var(--c)}
+.globe{background:#000;color:#fff;border-radius:22px;padding:18px;margin-bottom:12px;--s:#f0386b;--w:#7fae10;--b:#22a5dc}.globe svg{display:block;width:100%;max-width:340px;margin:0 auto 14px;overflow:visible}
+.gl{display:flex;justify-content:space-between;gap:12px}.gl div:last-child{text-align:right}.gl span{display:block;font-size:14px;color:#c3c9cf}.gl b{font-size:24px;letter-spacing:-.02em}
+.seg.top{background:var(--card)}.seg.top button[aria-pressed=true]{background:var(--btn);color:#fff;box-shadow:none}
+.badges{display:grid;grid-template-columns:1fr 1fr;gap:10px}.badge{margin:0;text-align:center;display:flex;flex-direction:column;align-items:center;gap:3px}
+.badge svg{width:88px;margin-bottom:6px}.badge svg text{font:700 34px ui-rounded,system-ui,sans-serif;fill:var(--ink)}.badge span{font-size:15px;color:var(--ink)}.badge small{font-size:13px;color:var(--ink2);margin-top:auto;padding-top:4px}.badge.no svg text,.badge.no span{fill:var(--ink2);color:var(--ink2)}
+.badges+.muted{margin:12px 4px}
 .wide{width:100%;margin-bottom:12px}
 #view .btn2{background:var(--card)}#view .card .btn2{background:var(--field)}
 textarea{width:100%;border:0;border-radius:12px;background:var(--field);color:var(--ink);font:16px/1.4 ui-monospace,Menlo,monospace;padding:12px}
@@ -140,13 +162,15 @@ nav button[aria-current=page]{color:var(--btn);font-weight:650}
 </head>
 <body>
 <div class="wrap">
-  <header><h1>Šlapeto</h1><button class="icon" id="openSet" aria-label="Nastavení a data"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button></header>
+  <header><h1>Šlapeto</h1><button class="pill" id="today" hidden>Dnes</button><button class="icon" id="openSet" aria-label="Nastavení a data"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></button></header>
   <main id="view"></main>
 </div>
 <nav aria-label="Přehledy"><div class="wrap" id="nav"></div></nav>
 <dialog id="dlg"></dialog>
 <div class="toast" id="toast" role="status"></div>
 <input type="file" id="file" hidden>
+<script src="zeme.js"></script>
+<script src="cesta.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

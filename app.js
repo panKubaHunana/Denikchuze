@@ -1,5 +1,5 @@
 'use strict';
-const VERSION = '1.5';
+const VERSION = '1.6';
 
 /* ---------- Pomocné funkce: data a čísla ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -49,6 +49,7 @@ function parseNum(t, isInt) {
 const STORE = 'denik-chuze'; // původní jméno aplikace; neměnit, jsou pod ním uložená data i zálohy
 const LIMIT = { s: 200000, w: 300, b: 1000 };
 const DEFAULTS = { step: 77.5, goals: { s: 10000, w: 7, b: 10 } }; // cíl 0 = kroužek vypnutý
+const YEAR_MAX = { s: 5e7, w: 20000, b: 50000 }; // roční cíle, uložené po letech v db.yg
 const GOAL_MAX = { s: 100000, w: 100, b: 300 };
 let db = load();
 
@@ -61,11 +62,12 @@ function cleanRec(r, scale = 1) {
   return o.s == null && o.w == null && o.b == null ? null : o;
 }
 function sanitize(x) {
-  const out = { v: 1, days: {}, months: {}, set: structuredClone(DEFAULTS), backup: null };
+  const out = { v: 1, days: {}, months: {}, yg: {}, set: structuredClone(DEFAULTS), backup: null };
   for (const [k, r] of Object.entries(x?.days || {})) { const c = isDate(k) && cleanRec(r); if (c) out.days[k] = c; }
   for (const [k, r] of Object.entries(x?.months || {})) { const c = isMonth(k) && cleanRec(r, 31); if (c) out.months[k] = c; }
   if (x?.set?.step >= 30 && x.set.step <= 150) out.set.step = x.set.step;
   for (const f of ['s', 'w', 'b']) { const g = x?.set?.goals?.[f]; if (g >= 0 && g <= GOAL_MAX[f]) out.set.goals[f] = g; }
+  for (const [y, g] of Object.entries(x?.yg || {})) if (/^20\d\d$/.test(y) && g) { const o = {}; for (const f of ['s', 'w', 'b']) if (g[f] > 0 && g[f] <= YEAR_MAX[f]) o[f] = g[f]; if (Object.keys(o).length) out.yg[y] = o; }
   if (typeof x?.backup === 'string') out.backup = x.backup;
   return out;
 }
@@ -141,6 +143,94 @@ function years() {
   return [...set].sort((a, b) => b - a);
 }
 
+/* ---------- Srovnání se stejným obdobím loni ---------- */
+const monthEnd = ym => `${ym}-${pad(daysIn(ym))}`;
+const minK = (a, b) => a < b ? a : b, maxK = (a, b) => a > b ? a : b;
+// Součet za libovolný úsek. null = v úseku je měsíc zapsaný jen souhrnem, který nejde rozdělit.
+function sumRange(from, to) {
+  const t = empty();
+  for (let ym = from.slice(0, 7); ym <= to.slice(0, 7); ym = addMonths(ym, 1)) {
+    const a = maxK(from, ym + '-01'), b = minK(to, monthEnd(ym)), full = a === ym + '-01' && b === monthEnd(ym);
+    const x = full ? sumMonth(ym) : sumDays(a, b);
+    if (!full && !x.days && db.months[ym]) return null;
+    merge(t, x);
+  }
+  return t;
+}
+function yearAgo(k) {
+  const ym = addMonths(k.slice(0, 7), -12);
+  return k === monthEnd(k.slice(0, 7)) ? monthEnd(ym) : minK(ym + k.slice(7), monthEnd(ym));
+}
+function compareCard(from, to, week) {
+  // Porovnává se jen do posledního zapsaného dne, aby nezapsaný konec období nevypadal jako pokles.
+  const ks = [...Object.keys(db.days), ...Object.keys(db.months).filter(m => !Object.keys(db.days).some(k => k.startsWith(m))).map(m => minK(monthEnd(m), today()))].filter(k => k >= from && k <= to);
+  if (!ks.length) return '';
+  const end = ks.reduce(maxK), back = k => week ? addDays(k, -364) : yearAgo(k);
+  const a = sumRange(from, end), b = sumRange(back(from), back(end)), has = t => t && ['s', 'w', 'b'].some(f => t.has[f]);
+  if (!has(a) || !has(b)) return '';
+  const ave = a.days && b.days && Math.abs(a.days - b.days) / Math.max(a.days, b.days) > .1, div = (t, f) => ave ? t[f] / t.days : t[f];
+  const rows = ['s', 'w', 'b'].filter(f => a.has[f] || b.has[f]).map(f => {
+    const x = div(a, f), y = div(b, f), p = y > 0 ? Math.round((x / y - 1) * 100) : null;
+    return `<tr><td><i class="dot ${f}"></i>${METRICS[f].name}</td><td>${kmCell(f, x)}</td><td>${kmCell(f, y)}</td><td class="${p > 0 ? 'up' : ''}">${p == null ? '–' : p === 0 ? 'stejně' : `${p > 0 ? '▲' : '▼'} ${nf0.format(Math.abs(p))} %`}</td></tr>`;
+  }).join('');
+  const d = k => fmtDate(k, { day: 'numeric', month: 'numeric' }), y = from.slice(0, 4), py = back(week ? addDays(from, 3) : from).slice(0, 4);
+  return `<div class="card scroll"><h2>${week ? 'Stejný týden před rokem' : 'Stejné období před rokem'}</h2><table class="cmp"><thead><tr><th>${ave ? 'Průměr na den' : 'Celkem'}</th><th>${week ? fmtDate(addDays(from, 3), { year: 'numeric' }) : y}</th><th>${py}</th><th>Rozdíl</th></tr></thead><tbody>${rows}</tbody></table>
+  <p class="muted">${d(from)} – ${d(end)}${a.days && b.days ? `, zapsáno ${dnu(a.days)} a před rokem ${dnu(b.days)}.` : '.'}${ave ? ' Počet dní se liší, proto se porovnává průměr.' : ''}</p></div>`;
+}
+
+/* ---------- Roční cíl ---------- */
+function yearGoalCard(y, t) {
+  const g = db.yg[y], cur = +today().slice(0, 4), dec = y === cur && today().slice(5, 7) === '12' && !db.yg[y + 1];
+  const nextBtn = dec ? `<button class="btn2 wide2" data-yg="${y + 1}">Nastavit cíl na rok ${y + 1}</button>` : '';
+  if (!g) return y === cur ? `<div class="card"><h2>Roční cíl</h2><p class="muted">Zvol si, kolik chceš za rok ujít nebo ujet. Uvidíš, jestli jsi napřed.</p>${dec ? nextBtn : `<button class="btn2 wide2" data-yg="${y}">Nastavit cíl na rok ${y}</button>`}</div>` : '';
+  const total = Math.round((toUTC(`${y + 1}-01-01`) - toUTC(`${y}-01-01`)) / 864e5), done = !!db.days[today()];
+  const gone = y < cur ? total : Math.round((toUTC(today()) - toUTC(`${y}-01-01`)) / 864e5) + (done ? 1 : 0), rest = total - gone;
+  return `<div class="card"><div class="row"><h2 style="margin:0">Roční cíl ${y}</h2><button class="link" data-yg="${y}">Upravit</button></div>` + ['s', 'w', 'b'].filter(f => g[f]).map(f => {
+    const v = t[f], p = v / g[f], exp = gone / total, diff = v - g[f] * exp, u = x => `${METRICS[f].fmt(x)}${f === 's' ? ' kroků' : ' km'}`;
+    const msg = p >= 1 ? 'Splněno!' : y < cur ? `Do cíle chybělo ${u(g[f] - v)}.` : `${Math.abs(diff) < g[f] / total ? 'Jdeš přesně podle plánu.' : diff > 0 ? `Napřed o ${u(diff)}.` : `Pozadu o ${u(-diff)}.`}${rest ? ` Do cíle vychází ${u((g[f] - v) / rest)} na den.` : ''}`;
+    return `<div class="yg"><div class="row"><span><i class="dot ${f}"></i> ${METRICS[f].name}</span><b class="num">${METRICS[f].fmt(v)} z ${nf0.format(g[f])}${METRICS[f].unit}</b></div><div class="prog"><i style="width:${Math.min(100, p * 100)}%;background:${METRICS[f].color}"></i>${y === cur && p < 1 ? `<em style="left:${exp * 100}%"></em>` : ''}</div><div class="muted">${msg}</div></div>`;
+  }).join('') + (y === cur ? '<p class="muted">Svislá čárka ukazuje, kde bys měl dnes být.</p>' : '') + nextBtn + '</div>';
+}
+function yearGoalDialog(y) {
+  const g = db.yg[y] || {}, prev = sumYear(y - 1);
+  openDlg(`<h2>Cíl na rok ${y}</h2><p class="muted">Vyplň jen to, co chceš sledovat. Prázdné pole cíl vypne.</p>` + ['s', 'w', 'b'].map(f => `<div class="field"><label for="y-${f}"><i class="dot ${f}"></i>${METRICS[f].name}</label><div class="in"><input class="val num ${f === 's' ? 'small' : 'km'}" id="y-${f}" inputmode="numeric" autocomplete="off" value="${g[f] ? nf0.format(g[f]) : ''}">${f === 's' ? '' : '<em>km</em>'}</div><div class="hint" id="yh-${f}">${prev.has[f] ? `V roce ${y - 1}: ${METRICS[f].fmt(prev[f])}${f === 's' ? '' : ' km'}` : ''}</div></div>`).join('') + `<div class="row" style="margin-top:14px"><button class="btn2" data-close>Zrušit</button><button class="btn" data-ygsave="${y}">Uložit cíl</button></div>`);
+}
+function saveYearGoal(y) {
+  const o = {}; let bad = false;
+  for (const f of ['s', 'w', 'b']) {
+    const v = parseNum($('#y-' + f).value, true);
+    if (Number.isNaN(v) || v > YEAR_MAX[f]) { const e = $('#yh-' + f); e.className = 'hint err'; e.textContent = `Zadej celé číslo do ${nf0.format(YEAR_MAX[f])}.`; bad = true; } else if (v) o[f] = v;
+  }
+  if (bad) return;
+  if (Object.keys(o).length) db.yg[y] = o; else delete db.yg[y];
+  save(); dlg.close(); toast(Object.keys(o).length ? `Cíl na rok ${y} uložen` : 'Cíl vypnutý');
+}
+
+/* ---------- Mapa dnů v roce ---------- */
+function yearMap(y) {
+  const m = ui.m, all = Object.entries(db.days).filter(([k]) => k.startsWith(y + '-')); if (!all.length) return '';
+  const ref = db.set.goals[m] || Math.max(...all.map(([, r]) => r[m] || 0)) || 1, L = 32, cw = (326 - L) / 31, rh = 21;
+  const lev = v => v >= ref ? 5 : v > 0 ? 1 + Math.min(3, Math.floor(v / ref * 4)) : 0;
+  let g = '';
+  yearMonths(y).forEach((ym, i) => {
+    g += `<text x="0" y="${i * rh + 15}">${['led', 'úno', 'bře', 'dub', 'kvě', 'čvn', 'čvc', 'srp', 'zář', 'říj', 'lis', 'pro'][i]}</text>`;
+    if (!Object.keys(db.days).some(k => k.startsWith(ym)) && db.months[ym]) { g += `<text x="${L}" y="${i * rh + 15}">jen měsíční souhrn</text>`; return; }
+    for (let d = 1; d <= daysIn(ym); d++) {
+      const k = `${ym}-${pad(d)}`, r = db.days[k], x = L + (d - 1) * cw;
+      if (k > today()) break;
+      g += r?.[m] == null ? `<circle cx="${x + cw / 2}" cy="${i * rh + 10}" r="1.2" class="none"/>` : `<rect class="l${lev(r[m])}" x="${x + .6}" y="${i * rh + 1.5}" width="${cw - 1.2}" height="${rh - 3}" rx="2"/>`;
+      g += `<rect class="hit" data-k="${k}" x="${x}" y="${i * rh}" width="${cw}" height="${rh}"/>`;
+    }
+  });
+  return `<div class="card"><h2>${METRICS[m].name} den po dni</h2><div class="ymap" style="--c:${METRICS[m].color}"><svg viewBox="0 0 326 ${12 * rh}">${g}</svg><div class="pick"><span class="muted">Klepni na den a uvidíš hodnotu.</span></div>
+  <div class="lg"><span><i class="n"></i>bez zápisu</span><span><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i>víc</span><span><i class="l5"></i>${db.set.goals[m] ? 'denní cíl splněn' : 'nejvíc'}</span></div></div></div>`;
+}
+document.addEventListener('click', e => {
+  const k = e.target.dataset?.k; if (!k) return;
+  const svg = e.target.closest('svg'); svg.querySelector('.sel')?.classList.remove('sel'); e.target.classList.add('sel');
+  $('.ymap .pick').innerHTML = `<b>${fmtDate(k, { weekday: 'short', day: 'numeric', month: 'numeric' })}: ${show(ui.m, db.days[k]?.[ui.m])}</b><button class="link" data-day="${k}">Otevřít den</button>`;
+});
+
 /* ---------- Kroužky ---------- */
 const ringFields = () => ['s', 'w', 'b'].filter(f => db.set.goals[f] > 0);
 const allClosed = r => { const f = ringFields(); return f.length > 0 && !!r && f.every(x => (r[x] || 0) >= db.set.goals[x]); };
@@ -213,7 +303,7 @@ const ICONS = {
   stats: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4v1a4 4 0 0 0 4 4M16 6h4v1a4 4 0 0 1-4 4M12 13v4M8 20h8"/>',
 };
 const TABS = [['day', 'Den'], ['week', 'Týden'], ['month', 'Měsíc'], ['year', 'Rok'], ['stats', 'Statistiky']];
-const ui = { tab: 'day', date: today(), m: 's', seen: today() };
+const ui = { tab: 'day', date: today(), m: 's', s: 'num', trip: 'all', seen: today() };
 const arrow = d => `<svg class="i" viewBox="0 0 24 24"><path d="${d < 0 ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'}"/></svg>`;
 
 function periodBar(title, sub, canNext, picker) {
@@ -251,7 +341,7 @@ const VIEWS = {
   week() {
     const mon = monday(ui.date), sun = addDays(mon, 6), t = sumDays(mon, sun);
     $('#view').innerHTML = periodBar(`${weekNo(mon)}. týden`, `${fmtDate(mon, { day: 'numeric', month: 'numeric' })} – ${fmtDate(sun, { day: 'numeric', month: 'numeric', year: 'numeric' })}`, sun < today())
-      + (ringFields().length ? `<div class="cal">${DOW.map((d, i) => calDay(addDays(mon, i), d)).join('')}</div>` : '') + tiles(t) + chartCard('Po dnech') + table('Den', DOW.map((_, i) => dayRow(addDays(mon, i), { weekday: 'short', day: 'numeric', month: 'numeric' })).join(''));
+      + (ringFields().length ? `<div class="cal">${DOW.map((d, i) => calDay(addDays(mon, i), d)).join('')}</div>` : '') + tiles(t) + compareCard(mon, sun, true) + chartCard('Po dnech') + table('Den', DOW.map((_, i) => dayRow(addDays(mon, i), { weekday: 'short', day: 'numeric', month: 'numeric' })).join(''));
     drawChart($('.chart'), DOW.map((d, i) => { const k = addDays(mon, i); return { l: d, t: fmtDate(k, { weekday: 'short', day: 'numeric', month: 'numeric' }), v: db.days[k]?.[ui.m] }; }), ui.m, goalRef());
   },
   month() {
@@ -260,16 +350,18 @@ const VIEWS = {
       ? `<div class="card"><p class="muted">Pro tento měsíc je zapsaný jen souhrn. Jakmile zapíšeš první den, bude se měsíc počítat z denních zápisů.</p><button class="btn2" data-month="${ym}">Upravit souhrn</button></div>`
       : !t.src ? `<div class="card"><p class="muted">Tento měsíc zatím nemá žádný zápis.</p><button class="btn2" data-month="${ym}">Zapsat souhrn za měsíc</button></div>`
         : chartCard('Po dnech') + table('Den', ks.filter(k => db.days[k]).reverse().map(k => dayRow(k, { weekday: 'short', day: 'numeric', month: 'numeric' })).join(''));
-    $('#view').innerHTML = periodBar(`${MONTHS[+ym.slice(5) - 1]} ${ym.slice(0, 4)}`, t.src === 'd' ? `zapsáno ${t.days} z ${n} dní` : t.src ? 'měsíční souhrn' : 'bez zápisů', ym < today().slice(0, 7)) + (t.src !== 'm' && ringFields().length ? `<div class="cal"><i>${DOW.join('</i><i>')}</i>${'<span></span>'.repeat((toUTC(ks[0]).getUTCDay() + 6) % 7)}${ks.map(k => calDay(k)).join('')}</div>` : '') + tiles(t) + body;
+    $('#view').innerHTML = periodBar(`${MONTHS[+ym.slice(5) - 1]} ${ym.slice(0, 4)}`, t.src === 'd' ? `zapsáno ${t.days} z ${n} dní` : t.src ? 'měsíční souhrn' : 'bez zápisů', ym < today().slice(0, 7)) + (t.src !== 'm' && ringFields().length ? `<div class="cal"><i>${DOW.join('</i><i>')}</i>${'<span></span>'.repeat((toUTC(ks[0]).getUTCDay() + 6) % 7)}${ks.map(k => calDay(k)).join('')}</div>` : '') + tiles(t) + compareCard(ks[0], ks[n - 1]) + body;
     if ($('.chart')) drawChart($('.chart'), ks.map((k, i) => ({ l: (i + 1) % 5 === 0 || !i ? i + 1 : '', t: fmtDate(k, { day: 'numeric', month: 'numeric' }), v: db.days[k]?.[ui.m] })), ui.m, goalRef());
   },
   year() {
     const y = +ui.date.slice(0, 4), t = sumYear(y), ms = yearMonths(y), sums = ms.map(sumMonth), now = today().slice(0, 7);
     const rows = ms.map((ym, i) => ym > now ? '' : rowOf(`<button data-ym="${ym}">${MONTHS[i]}</button>`, f => val(sums[i], f))).join('');
-    $('#view').innerHTML = periodBar(y, t.days ? `zapsáno ${nf0.format(t.days)} dní` : 'bez denních zápisů', y < +now.slice(0, 4)) + tiles(t) + chartCard('Po měsících') + table('Měsíc', rows);
+    $('#view').innerHTML = periodBar(y, t.days ? `zapsáno ${nf0.format(t.days)} dní` : 'bez denních zápisů', y < +now.slice(0, 4)) + tiles(t) + yearGoalCard(y, t) + compareCard(`${y}-01-01`, `${y}-12-31`) + chartCard('Po měsících') + yearMap(y) + table('Měsíc', rows);
     drawChart($('.chart'), ms.map((ym, i) => ({ l: i + 1, t: MONTHS[i], v: val(sums[i], ui.m) })), ui.m);
   },
   stats() {
+    const top = `<div class="seg top" role="group" aria-label="Část statistik">${[['num', 'Čísla'], ['trip', 'Cesta'], ['badge', 'Odznaky']].map(([k, n]) => `<button data-s="${k}" aria-pressed="${ui.s === k}">${n}</button>`).join('')}</div>`;
+    if (ui.s !== 'num') { $('#view').innerHTML = top + (ui.s === 'trip' ? tripView() : badgesView()); return; }
     const ys = years(), sums = Object.fromEntries(ys.map(y => [y, sumYear(y)])), asc = [...ys].reverse(), show4 = ys.slice(0, 4).reverse();
     const all = Object.entries(db.days).sort(([a], [b]) => a < b ? -1 : 1);
     const best = f => all.reduce((x, [k, r]) => r[f] > (x?.v || 0) ? { k, v: r[f] } : x, null);
@@ -278,7 +370,7 @@ const VIEWS = {
     const dRec = (n, f) => { const x = best(f); return rec(n, show(f, x?.v), x ? `<button data-day="${x.k}">${fmtDate(x.k, { day: 'numeric', month: 'numeric', year: 'numeric' })}</button>` : ''); };
     const mRec = (n, f) => { const x = bestM(f); return rec(n, show(f, x?.v), x ? `<button data-ym="${x.ym}">${+x.ym.slice(5)}/${x.ym.slice(0, 4)}</button>` : ''); };
     const st = streaks();
-    $('#view').innerHTML = `<div class="card">${seg()}<h2>${METRICS[ui.m].name} po letech</h2><div class="chart"></div></div>`
+    $('#view').innerHTML = top + `<div class="card">${seg()}<h2>${METRICS[ui.m].name} po letech</h2><div class="chart"></div></div>`
       + table('Rok', ys.map(y => rowOf(`<button data-y="${y}">${y}</button>`, f => val(sums[y], f))).join('') + `<tr class="sum">${rowOf('Celkem', f => { const v = ys.filter(y => sums[y].has[f]); return v.length ? v.reduce((a, y) => a + sums[y][f], 0) : null; }).slice(4)}`)
       + `<div class="card scroll"><h2>${METRICS[ui.m].name}${METRICS[ui.m].unit ? ' (km)' : ''} měsíc po měsíci</h2><table class="tight"><thead><tr><th>Měsíc</th>${show4.map(y => `<th>${y}</th>`).join('')}</tr></thead><tbody>${MONTHS.map((n, i) => `<tr><td>${n}</td>${show4.map(y => `<td>${kmCell(ui.m, val(sumMonth(`${y}-${pad(i + 1)}`), ui.m))}</td>`).join('')}</tr>`).join('')}
       <tr class="sum"><td>${ui.m === 'b' ? 'ø na jízdu' : 'ø na den'}</td>${show4.map(y => `<td>${kmCell(ui.m, avg(sums[y], ui.m))}</td>`).join('')}</tr></tbody></table></div>`
@@ -659,6 +751,8 @@ function csvText() {
 function render() {
   $('#nav').innerHTML = TABS.map(([k, n]) => `<button data-tab="${k}" ${ui.tab === k ? 'aria-current="page"' : ''}><svg class="i" viewBox="0 0 24 24">${ICONS[k]}</svg>${n}</button>`).join('');
   VIEWS[ui.tab]();
+  const d = ui.date, t = today(), same = { day: d === t, week: monday(d) === monday(t), month: d.slice(0, 7) === t.slice(0, 7), year: d.slice(0, 4) === t.slice(0, 4), stats: true }[ui.tab];
+  $('#today').hidden = same;
 }
 const go = (tab, date) => { ui.tab = tab; if (date) ui.date = date > today() ? today() : date; render(); scrollTo(0, 0); };
 function step(n) {
@@ -671,6 +765,11 @@ document.addEventListener('click', async e => {
   const d = b.dataset;
   if (d.tab) go(d.tab, d.tab === 'day' && ui.tab === 'day' ? today() : null);
   else if (d.go) step(+d.go);
+  else if (b.id === 'today') go(ui.tab, today());
+  else if (d.s) { ui.s = d.s; render(); scrollTo(0, 0); }
+  else if (d.trip) { ui.trip = d.trip; render(); }
+  else if (d.yg) yearGoalDialog(+d.yg);
+  else if (d.ygsave) saveYearGoal(+d.ygsave);
   else if (d.day) go('day', d.day);
   else if (d.ym) go('month', d.ym + '-01');
   else if (d.y) go('year', d.y + '-01-01');
